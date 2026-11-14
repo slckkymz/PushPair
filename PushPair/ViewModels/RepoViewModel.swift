@@ -42,6 +42,10 @@ final class RepoViewModel {
 
     // Dallar ve uzak depo
     var branches: [String] = []
+    /// Commit edilmemiş değişiklik varken geçilmek istenen dal; kullanıcıya ne yapılacağı sorulur.
+    var pendingBranchSwitch: String?
+    /// Bu dalda daha önce bırakılmış (saklanmış) değişiklikler varsa stash adı.
+    var stashedReference: String?
     var remote: RemoteInfo?
 
     // Pull request
@@ -54,7 +58,12 @@ final class RepoViewModel {
 
     // Genel
     var activity: String?
+    /// Push ve pull sürerken push hattındaki noktaları hareket ettirmek için.
+    var isPushing = false
+    var isPulling = false
     var errorMessage: String?
+    /// Repo klasörü diskte bulunamıyor (silinmiş, taşınmış ya da disk bağlı değil).
+    var isMissing = false
 
     init(repositoryID: UUID, directory: URL, app: AppModel) {
         self.repositoryID = repositoryID
@@ -68,7 +77,15 @@ final class RepoViewModel {
     var account: Account? { app.account(id: repository?.accountID) }
     var isBusy: Bool { activity != nil }
 
-    private var credential: GitCredential? { app.credential(for: repository?.accountID) }
+    /// Bağlı hesabın kimliği. Hesap atanmamışsa nil döner (git'in kendi kimliği kullanılır);
+    /// hesap atanmış ama token okunamıyorsa, yanlış hesapla işlem yapmamak için hata verir.
+    private func credential() throws -> GitCredential? {
+        guard let account else { return nil }
+        guard let credential = app.credential(for: account.id) else {
+            throw GitError(message: "@\(account.login) hesabının token'ı Keychain'den okunamadı. Ayarlar > Hesaplar'dan hesabı yeniden ekle.")
+        }
+        return credential
+    }
 
     var includedFiles: [FileChange] {
         status.files.filter { !excludedPaths.contains($0.path) }
@@ -102,12 +119,16 @@ final class RepoViewModel {
 
     func refreshAll() async {
         await refresh()
+        guard !isMissing else { return }
         remote = await git.remote()
         await loadBranches()
+        await loadStash()
     }
 
     /// Çalışma dizini durumunu yeniler; açık sekmeye göre geçmişi de günceller.
     func refresh() async {
+        isMissing = !FileManager.default.fileExists(atPath: git.directory.path)
+        guard !isMissing else { return }
         do {
             let newStatus = try await git.status()
             status = newStatus
@@ -122,6 +143,13 @@ final class RepoViewModel {
         }
     }
 
+    /// Kenar çubuğundaki sayılar için yalnızca durumu yeniler; hata göstermez.
+    func refreshStatusQuietly() async {
+        guard FileManager.default.fileExists(atPath: git.directory.path),
+              let newStatus = try? await git.status() else { return }
+        status = newStatus
+    }
+
     func loadDiff() async {
         guard let path = selectedPath, let file = status.files.first(where: { $0.path == path }) else {
             fileDiff = nil
@@ -131,6 +159,14 @@ final class RepoViewModel {
         // Bu arada seçim değiştiyse eski sonucu yazma.
         guard selectedPath == path else { return }
         fileDiff = diff ?? FileDiff(path: path)
+    }
+
+    func loadStash() async {
+        guard let branch = status.branch else {
+            stashedReference = nil
+            return
+        }
+        stashedReference = await git.stashReference(message: GitService.stashMessage(for: branch))
     }
 
     func loadBranches() async {
@@ -203,11 +239,13 @@ final class RepoViewModel {
     }
 
     func fetch() async {
-        await perform("Fetch…") { try await git.fetch(credential: credential) }
+        await perform("Fetch…") { try await git.fetch(credential: try credential()) }
     }
 
     func pull() async {
-        await perform("Pull…") { try await git.pull(credential: credential) }
+        isPulling = true
+        await perform("Pull…") { try await git.pull(credential: try credential()) }
+        isPulling = false
     }
 
     func push() async {
@@ -215,15 +253,77 @@ final class RepoViewModel {
             errorMessage = "Dal seçili değil (detached HEAD). Push için bir dala geç."
             return
         }
+        isPushing = true
         await perform("Push…") {
-            try await git.push(branch: branch, hasUpstream: status.upstream != nil, credential: credential)
+            try await git.push(branch: branch, hasUpstream: status.upstream != nil, credential: try credential())
+        }
+        isPushing = false
+    }
+
+    enum ChangeHandling {
+        /// Değişiklikleri bulunulan dalda sakla.
+        case leave
+        /// Değişiklikleri yeni dala taşı.
+        case bring
+    }
+
+    /// Commit edilmemiş değişiklik yoksa doğrudan geçer; varsa önce ne yapılacağını sordurur.
+    func requestBranchSwitch(_ name: String) async {
+        await refresh()
+        if status.files.isEmpty {
+            await switchBranch(name, changes: .bring)
+        } else {
+            pendingBranchSwitch = name
         }
     }
 
-    func switchBranch(_ name: String) async {
-        await perform("Dal değiştiriliyor…") { try await git.switchBranch(name) }
+    func switchBranch(_ name: String, changes: ChangeHandling) async {
+        let current = status.branch ?? "HEAD"
+        await perform("Dal değiştiriliyor…") {
+            switch changes {
+            case .leave:
+                if !status.files.isEmpty {
+                    try await git.stashChanges(message: GitService.stashMessage(for: current))
+                }
+                try await git.switchBranch(name)
+            case .bring:
+                try await bringChanges(to: name)
+            }
+        }
         await loadBranches()
+        await loadStash()
         resetPullRequestForm()
+    }
+
+    /// Önce düz geçişi dener; değişiklikler engel oluyorsa saklayıp geçer ve yeni dalda geri açar.
+    private func bringChanges(to name: String) async throws {
+        do {
+            try await git.switchBranch(name)
+            return
+        } catch {
+            guard error.localizedDescription.lowercased().contains("would be overwritten") else { throw error }
+        }
+        let message = "PushPair taşıma: \(name)"
+        try await git.stashChanges(message: message)
+        do {
+            try await git.switchBranch(name)
+        } catch {
+            if let reference = await git.stashReference(message: message) { try? await git.popStash(reference) }
+            throw error
+        }
+        guard let reference = await git.stashReference(message: message) else { return }
+        do {
+            try await git.popStash(reference)
+        } catch {
+            throw GitError(message: "Değişikliklerin \(name) dalına taşındı ama bazı dosyalar bu daldaki halleriyle çakışıyor. Çakışan dosyalar listede \"Çakışma\" olarak işaretli; açıp düzelttikten sonra commit et. Değişikliklerinin el değmemiş bir kopyası stash'te duruyor.")
+        }
+    }
+
+    /// Bu dalda daha önce bırakılan değişiklikleri geri açar.
+    func restoreStash() async {
+        guard let reference = stashedReference else { return }
+        await perform("Değişiklikler geri yükleniyor…") { try await git.popStash(reference) }
+        await loadStash()
     }
 
     func createBranch(_ name: String) async {
@@ -284,7 +384,7 @@ final class RepoViewModel {
         var created: GHPullRequest?
         await perform("Pull request açılıyor…") {
             if status.upstream == nil || status.ahead > 0 {
-                try await git.push(branch: branch, hasUpstream: status.upstream != nil, credential: credential)
+                try await git.push(branch: branch, hasUpstream: status.upstream != nil, credential: try credential())
             }
             created = try await GitHubAPI(token: token).createPullRequest(
                 owner: remote.owner,

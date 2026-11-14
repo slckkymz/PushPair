@@ -8,19 +8,17 @@ struct AccountsView: View {
         HStack(spacing: 0) {
             connectedAccounts
                 .frame(width: 400)
-            Divider()
             AddAccountPanel()
                 .frame(minWidth: 420, maxWidth: .infinity)
         }
         .frame(width: 880, height: 620)
+        .background(Theme.ground)
     }
 
     private var connectedAccounts: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Bağlı hesaplar")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
+                .font(.system(size: 16, weight: .bold))
 
             if app.accounts.isEmpty {
                 ContentUnavailableView("Henüz hesap yok", systemImage: "person.crop.circle.badge.plus", description: Text("Sağdaki yollardan biriyle bir GitHub hesabı ekle."))
@@ -59,7 +57,7 @@ private struct AccountCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                AccountMark(colorIndex: account.colorIndex, size: 30)
+                AccountBadge(account: account, size: 30)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(account.label).font(.system(size: 14, weight: .semibold))
                     Text("@\(account.login)").foregroundStyle(.secondary)
@@ -69,7 +67,8 @@ private struct AccountCard: View {
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
-                    .background(Theme.accountColor(account.colorIndex).opacity(0.16), in: Capsule())
+                    .foregroundStyle(Theme.lane(account.colorIndex).text)
+                    .background(Theme.lane(account.colorIndex).soft, in: Capsule())
             }
 
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
@@ -88,7 +87,7 @@ private struct AccountCard: View {
                 GridRow {
                     Text("Renk").foregroundStyle(.secondary)
                     HStack(spacing: 8) {
-                        ForEach(Theme.accountColors.indices, id: \.self) { index in
+                        ForEach(Theme.lanes.indices, id: \.self) { index in
                             Button {
                                 draft.colorIndex = index
                                 commit()
@@ -123,8 +122,7 @@ private struct AccountCard: View {
             }
         }
         .padding(14)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onChange(of: account) { _, newValue in draft = newValue }
         .confirmationDialog("@\(account.login) hesabı kaldırılsın mı?", isPresented: $isConfirmingRemoval) {
             Button("Kaldır", role: .destructive) { app.removeAccount(account) }
@@ -156,9 +154,7 @@ private struct AddAccountPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Hesap ekle")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
+                .font(.system(size: 16, weight: .bold))
 
             ghSection
             browserSection
@@ -173,7 +169,6 @@ private struct AddAccountPanel: View {
         }
         .padding(20)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(.background.secondary)
         .task {
             ghLogins = await GHCLI.logins()
             hasCheckedGH = true
@@ -337,7 +332,6 @@ private struct AddAccountPanel: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

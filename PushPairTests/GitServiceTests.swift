@@ -94,6 +94,33 @@ struct GitServiceTests {
         #expect(await git.remote() == nil)
     }
 
+    @Test func stashesChangesPerBranchAndRestoresThem() async throws {
+        let (git, directory) = try await makeRepository()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        try write("bir\n", to: "a.txt", in: directory)
+        var status = try await git.status()
+        try await git.commit(files: status.files, summary: "ilk", body: "")
+        let first = try #require(try await git.status().branch)
+
+        try write("iki\n", to: "a.txt", in: directory)
+        try write("yeni\n", to: "b.txt", in: directory)
+        let message = GitService.stashMessage(for: first)
+        try await git.stashChanges(message: message)
+        status = try await git.status()
+        #expect(status.files.isEmpty)
+
+        try await git.createBranch("diger")
+        #expect(await git.stashReference(message: GitService.stashMessage(for: "diger")) == nil)
+
+        try await git.switchBranch(first)
+        let reference = try #require(await git.stashReference(message: message))
+        try await git.popStash(reference)
+        status = try await git.status()
+        #expect(Set(status.files.map(\.path)) == ["a.txt", "b.txt"])
+        #expect(await git.stashReference(message: message) == nil)
+    }
+
     @Test func findsRepositoryRoot() async throws {
         let (_, directory) = try await makeRepository()
         defer { try? FileManager.default.removeItem(at: directory) }

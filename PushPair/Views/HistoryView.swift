@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HistoryView: View {
     @Bindable var model: RepoViewModel
+    @Environment(\.lane) private var lane
 
     var body: some View {
         HSplitView {
@@ -29,7 +30,7 @@ struct HistoryView: View {
                         if model.unpushed.contains(commit.sha) {
                             Label("yerel", systemImage: "arrow.up")
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Theme.brand)
+                                .foregroundStyle(lane.text)
                                 .help("Henüz push edilmedi")
                         }
                     }
@@ -46,8 +47,10 @@ struct HistoryView: View {
                 }
                 .padding(.vertical, 3)
                 .tag(commit.id)
+                .listRowSeparator(.hidden)
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
     }
 
@@ -77,15 +80,16 @@ struct HistoryView: View {
                         if model.unpushed.contains(commit.sha) {
                             Text("Henüz push edilmedi")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(Theme.brand)
+                                .foregroundStyle(lane.text)
                         }
                     }
                     .font(.caption)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
 
-                Divider()
+                Rectangle().fill(Theme.line).frame(height: 1)
 
                 HSplitView {
                     List(model.commitDiffs, selection: $model.selectedCommitFile) { diff in
@@ -98,8 +102,10 @@ struct HistoryView: View {
                         }
                         .tag(diff.path)
                         .help(diff.path)
+                        .listRowSeparator(.hidden)
                     }
                     .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                     .frame(minWidth: 160, idealWidth: 240, maxWidth: 360)
 
                     DiffView(diff: model.selectedCommitDiff)

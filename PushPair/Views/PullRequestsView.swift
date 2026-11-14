@@ -5,12 +5,19 @@ struct PullRequestsView: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        HSplitView {
-            list
-                .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
-            form
-                .frame(minWidth: 320, idealWidth: 420, maxWidth: 520)
+        Group {
+            if let notice = model.pullRequestNotice {
+                ContentUnavailableView("Pull request kullanılamıyor", systemImage: "exclamationmark.bubble", description: Text(notice))
+            } else {
+                HSplitView {
+                    list
+                        .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+                    form
+                        .frame(minWidth: 320, idealWidth: 420, maxWidth: 520, maxHeight: .infinity)
+                }
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task { await model.loadPullRequests() }
     }
 
@@ -18,9 +25,7 @@ struct PullRequestsView: View {
 
     @ViewBuilder
     private var list: some View {
-        if let notice = model.pullRequestNotice {
-            ContentUnavailableView("Pull request'ler alınamadı", systemImage: "exclamationmark.bubble", description: Text(notice))
-        } else if model.pullRequests.isEmpty {
+        if model.pullRequests.isEmpty {
             ContentUnavailableView("Açık pull request yok", systemImage: "arrow.triangle.pull")
         } else {
             List(model.pullRequests) { pullRequest in
@@ -41,7 +46,7 @@ struct PullRequestsView: View {
                                     .font(.system(size: 11, design: .monospaced))
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1)
-                                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 4))
                                 Text(pullRequest.createdAt, format: .relative(presentation: .named))
                             }
                             .font(.caption)
@@ -53,7 +58,7 @@ struct PullRequestsView: View {
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2)
-                                .background(.quaternary, in: Capsule())
+                                .background(Theme.raised, in: Capsule())
                         }
                     }
                     .padding(.vertical, 4)
@@ -61,8 +66,10 @@ struct PullRequestsView: View {
                 }
                 .buttonStyle(.plain)
                 .help("GitHub'da aç")
+                .listRowSeparator(.hidden)
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
     }
 
@@ -79,12 +86,13 @@ struct PullRequestsView: View {
                 Button("GitHub'da aç") {
                     if let url = URL(string: existing.htmlURL) { openURL(url) }
                 }
+                .buttonStyle(.lane)
                 Spacer()
             } else {
                 HStack(spacing: 8) {
                     TextField("Hedef dal", text: $model.baseBranch)
-                        .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
+                        .fieldChrome()
                     Image(systemName: "arrow.left")
                         .foregroundStyle(.secondary)
                         .accessibilityLabel("hedef dal, kaynak daldan alır")
@@ -92,24 +100,33 @@ struct PullRequestsView: View {
                         .font(.system(size: 12, design: .monospaced))
                         .lineLimit(1)
                         .padding(.horizontal, 8)
-                        .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
+                        .padding(.horizontal, 4)
+                        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
                 TextField("Başlık", text: $model.prTitle)
-                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 13, weight: .medium))
+                    .fieldChrome()
 
                 Text("Açıklama").font(.subheadline.weight(.medium))
                 TextEditor(text: $model.prBody)
                     .font(.body)
                     .scrollContentBackground(.hidden)
                     .padding(6)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.separator))
+                    .background(Theme.ground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.lineStrong))
                     .frame(minHeight: 120, maxHeight: .infinity)
 
                 Toggle("Taslak olarak aç", isOn: $model.prDraft)
                     .toggleStyle(.checkbox)
+
+                if model.status.branch == model.baseBranch {
+                    Label("Hedef dal ile bulunduğun dal aynı. PR açmak için önce başka bir dala geç ya da yeni dal oluştur.", systemImage: "info.circle")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 if let account = model.account {
                     HStack(spacing: 8) {
@@ -119,7 +136,7 @@ struct PullRequestsView: View {
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.accountColor(account.colorIndex).opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+                    .background(Theme.lane(account.colorIndex).soft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
                 Button {
@@ -130,14 +147,13 @@ struct PullRequestsView: View {
                     Text(needsPush ? "Push et ve pull request aç" : "Pull request aç")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .buttonStyle(LaneButtonStyle(height: 38))
                 .disabled(!model.canCreatePullRequest)
             }
         }
         .padding(16)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(.background.secondary)
+        .background(Theme.panel)
     }
 
     private var needsPush: Bool {

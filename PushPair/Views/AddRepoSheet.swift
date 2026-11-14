@@ -1,105 +1,121 @@
 import AppKit
 import SwiftUI
 
+/// Repo ekleme penceresi: hesabı seç, repoyu ara ya da adres yapıştır, klonla.
+/// Bilgisayardaki bir klasör, üstteki düğmeyle doğrudan eklenir.
 struct AddRepoSheet: View {
-    enum Mode: String, CaseIterable, Identifiable {
-        case github = "GitHub'dan klonla"
-        case url = "URL ile"
-        case local = "Yerel klasör"
-
-        var id: String { rawValue }
-    }
-
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @AppStorage("cloneBaseDirectory") private var baseDirectory = NSHomeDirectory() + "/Developer"
 
-    @State private var mode: Mode = .github
     @State private var accountID: UUID?
     @State private var repositories: [GHRepo] = []
     @State private var isLoading = false
     @State private var query = ""
     @State private var selectedRepoID: GHRepo.ID?
-    @State private var cloneURL = ""
-    @State private var localFolder: URL?
     @State private var working: String?
     @State private var errorMessage: String?
+    @FocusState private var isSearchFocused: Bool
+
+    private var selectedAccount: Account? { app.account(id: accountID) }
+    private var lane: Lane { Theme.lane(selectedAccount?.colorIndex) }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Repo ekle").font(.headline)
+                Text("Repo ekle")
+                    .font(.system(size: 18, weight: .bold))
                 Spacer()
-                Picker("Yöntem", selection: $mode) {
-                    ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
+                Button("Bilgisayardaki klasörü ekle…") { addLocalFolder() }
+                    .buttonStyle(LaneButtonStyle(prominent: false, height: 30))
+                    .disabled(working != nil)
             }
-            .padding(16)
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
 
-            Divider()
+            VStack(alignment: .leading, spacing: 12) {
+                accountChips
 
-            VStack(alignment: .leading, spacing: 14) {
-                accountPicker
-                switch mode {
-                case .github: githubList
-                case .url: urlForm
-                case .local: localForm
-                }
-                if let errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(Theme.deletionText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                TextField("Repo ara ya da adres yapıştır", text: $query)
+                    .focused($isSearchFocused)
+                    .fieldChrome()
+
+                results
             }
-            .padding(16)
+            .padding(.horizontal, 20)
             .frame(maxHeight: .infinity, alignment: .top)
 
-            Divider()
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Theme.deletionText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 10)
+            }
+
             footer
         }
-        .frame(width: 880, height: 620)
-        .onAppear { if accountID == nil { accountID = app.accounts.first?.id } }
+        .frame(width: 620, height: 600)
+        .background(Theme.ground)
+        .environment(\.lane, lane)
+        .tint(lane.fill)
+        .animation(.easeOut(duration: 0.2), value: accountID)
+        .onAppear {
+            if accountID == nil { accountID = app.accounts.first?.id }
+            isSearchFocused = true
+        }
         .task(id: accountID) { await loadRepositories() }
     }
 
     // MARK: Hesap
 
-    private var accountPicker: some View {
-        HStack(spacing: 10) {
-            Text("Hesap").foregroundStyle(.secondary)
-            if app.accounts.isEmpty {
-                Text("Henüz hesap yok.")
+    @ViewBuilder
+    private var accountChips: some View {
+        if app.accounts.isEmpty {
+            HStack(spacing: 8) {
+                Text("Klonlamak için önce bir hesap ekle.")
+                    .foregroundStyle(Theme.textSecondary)
                 SettingsLink { Text("Hesap ekle") }
-            } else {
-                ForEach(app.accounts) { account in
-                    Toggle(isOn: Binding(
-                        get: { accountID == account.id },
-                        set: { accountID = $0 ? account.id : (mode == .github ? account.id : nil) }
-                    )) {
-                        HStack(spacing: 6) {
-                            AccountMark(colorIndex: account.colorIndex)
-                            Text(account.label)
-                        }
-                    }
-                    .toggleStyle(.button)
-                    .controlSize(.large)
-                }
             }
-            Spacer()
-            if mode == .github {
-                TextField("Repo ara", text: $query)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 240)
+        } else {
+            HStack(spacing: 8) {
+                ForEach(app.accounts) { account in
+                    let isSelected = account.id == accountID
+                    let chipLane = Theme.lane(account.colorIndex)
+                    Button {
+                        accountID = account.id
+                    } label: {
+                        HStack(spacing: 8) {
+                            AccountBadge(account: account, size: 20)
+                            Text(account.label)
+                                .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? chipLane.text : Color.primary)
+                        }
+                        .padding(.leading, 8)
+                        .padding(.trailing, 12)
+                        .frame(height: 36)
+                        .background(isSelected ? chipLane.soft : Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .help("@\(account.login) hesabının repoları")
+                }
+                Spacer()
             }
         }
     }
 
-    private var selectedAccount: Account? { app.account(id: accountID) }
+    // MARK: Sonuçlar
 
-    // MARK: GitHub listesi
+    /// Arama kutusuna yapıştırılan klon adresi (https://… ya da git@…).
+    private var pastedRemote: RemoteInfo? {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard trimmed.contains("://") || trimmed.hasPrefix("git@") else { return nil }
+        return GitParsers.parseRemote(trimmed)
+    }
 
     private var filteredRepositories: [GHRepo] {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
@@ -107,48 +123,55 @@ struct AddRepoSheet: View {
         return repositories.filter { $0.fullName.localizedCaseInsensitiveContains(trimmed) }
     }
 
-    private var clonedNames: Set<String> {
+    private var listedNames: Set<String> {
         Set(app.repositories.map { $0.name.lowercased() })
     }
 
-    @ViewBuilder
-    private var githubList: some View {
-        if isLoading {
-            ProgressView("Repolar alınıyor…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if selectedAccount == nil {
-            ContentUnavailableView("Önce bir hesap seç", systemImage: "person.crop.circle")
-        } else if filteredRepositories.isEmpty {
-            ContentUnavailableView("Repo bulunamadı", systemImage: "magnifyingglass")
-        } else {
-            List(filteredRepositories, selection: $selectedRepoID) { repo in
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(repo.fullName).fontWeight(.semibold)
-                        if let description = repo.description, !description.isEmpty {
-                            Text(description)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+    private var results: some View {
+        Group {
+            if let pastedRemote {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(pastedRemote.owner)/\(pastedRemote.name)")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(pastedRemote.isSSH
+                        ? "SSH adresi; kimliği SSH ayarların belirler."
+                        : "Bu adres \(selectedAccount.map { "@\($0.login)" } ?? "sistemdeki") kimliğiyle klonlanacak.")
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else if isLoading {
+                ProgressView("Repolar alınıyor…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if selectedAccount == nil {
+                message("Repoları görmek için bir hesap seç.")
+            } else if filteredRepositories.isEmpty {
+                message(query.isEmpty ? "Bu hesapta repo bulunamadı." : "“\(query)” ile eşleşen repo yok.")
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(filteredRepositories) { repo in
+                            RepoResultRow(
+                                repo: repo,
+                                isSelected: repo.id == selectedRepoID,
+                                isListed: listedNames.contains(repo.name.lowercased())
+                            ) {
+                                selectedRepoID = repo.id
+                            }
                         }
                     }
-                    Spacer()
-                    if clonedNames.contains(repo.name.lowercased()) {
-                        Text("Listede var").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Text(repo.isPrivate ? "Özel" : "Herkese açık")
-                        .font(.caption)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .overlay(Capsule().stroke(.separator))
+                    .padding(6)
                 }
-                .padding(.vertical, 3)
-                .tag(repo.id)
             }
-            .listStyle(.inset)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.separator))
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func message(_ text: String) -> some View {
+        Text(text)
+            .foregroundStyle(Theme.textSecondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func loadRepositories() async {
@@ -169,96 +192,50 @@ struct AddRepoSheet: View {
         }
     }
 
-    // MARK: URL ve yerel klasör
-
-    private var urlForm: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Repo adresi").fontWeight(.medium)
-            TextField("https://github.com/sahip/repo.git", text: $cloneURL)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12, design: .monospaced))
-            Text("HTTPS adreslerinde seçili hesabın token'ı kullanılır. SSH adreslerinde kimliği SSH ayarların belirler.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var localForm: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Bilgisayarındaki repo").fontWeight(.medium)
-            HStack {
-                Text(localFolder?.path ?? "Klasör seçilmedi")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(localFolder == nil ? .secondary : .primary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-                Spacer()
-                Button("Klasör seç…") {
-                    if let url = chooseFolder(startingAt: nil) { localFolder = url }
-                }
-            }
-            Text("Hesap seçmezsen, remote sahibi bir hesabınla eşleşiyorsa o hesap atanır.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
     // MARK: Alt şerit
 
+    private var selectedRepo: GHRepo? {
+        repositories.first { $0.id == selectedRepoID }
+    }
+
     private var destination: URL? {
-        let name: String?
-        switch mode {
-        case .github:
-            name = repositories.first { $0.id == selectedRepoID }?.name
-        case .url:
-            name = GitParsers.parseRemote(cloneURL)?.name
-        case .local:
-            name = nil
-        }
+        let name = pastedRemote?.name ?? selectedRepo?.name
         return name.map { URL(fileURLWithPath: baseDirectory).appendingPathComponent($0) }
     }
 
     private var footer: some View {
         HStack(spacing: 10) {
-            if mode != .local {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Yerel konum").font(.caption).foregroundStyle(.secondary)
-                    Text(destination?.path ?? baseDirectory)
-                        .font(.system(size: 12, design: .monospaced))
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                }
-                Button("Seç…") {
-                    if let url = chooseFolder(startingAt: URL(fileURLWithPath: baseDirectory)) { baseDirectory = url.path }
-                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Klonlanacağı yer")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textSecondary)
+                Text(((destination?.path ?? baseDirectory) as NSString).abbreviatingWithTildeInPath)
+                    .font(.system(size: 12, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.head)
             }
-            Spacer()
+            Button("Değiştir") {
+                if let url = chooseFolder(startingAt: URL(fileURLWithPath: baseDirectory)) { baseDirectory = url.path }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(lane.text)
+
+            Spacer(minLength: 12)
+
             if let working {
                 ProgressView().controlSize(.small)
-                Text(working).foregroundStyle(.secondary)
+                Text(working).foregroundStyle(Theme.textSecondary)
             }
             Button("Vazgeç", role: .cancel) { dismiss() }
+                .buttonStyle(.quiet)
                 .keyboardShortcut(.cancelAction)
-            Button(actionTitle) { submit() }
-                .buttonStyle(.borderedProminent)
+            Button("Klonla") { clone() }
+                .buttonStyle(.lane)
                 .keyboardShortcut(.defaultAction)
-                .disabled(!canSubmit)
+                .disabled(working != nil || destination == nil)
         }
-        .padding(16)
-    }
-
-    private var actionTitle: String {
-        if mode == .local { return "Listeye ekle" }
-        return selectedAccount.map { "\($0.label) hesabıyla klonla" } ?? "Klonla"
-    }
-
-    private var canSubmit: Bool {
-        guard working == nil else { return false }
-        switch mode {
-        case .github: return selectedRepoID != nil && destination != nil
-        case .url: return destination != nil
-        case .local: return localFolder != nil
-        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
     }
 
     private func chooseFolder(startingAt directory: URL?) -> URL? {
@@ -271,35 +248,42 @@ struct AddRepoSheet: View {
         return panel.runModal() == .OK ? panel.url : nil
     }
 
-    private func submit() {
-        errorMessage = nil
+    // MARK: İşlemler
+
+    private func clone() {
+        guard let destination else { return }
+        let url = pastedRemote != nil ? query.trimmingCharacters(in: .whitespaces) : selectedRepo?.cloneURL ?? ""
         let account = accountID
+        run("Klonlanıyor…") {
+            if FileManager.default.fileExists(atPath: destination.path) {
+                throw GitError(message: "\(destination.path) zaten var. Başka bir yer seç ya da klasörü \"Bilgisayardaki klasörü ekle\" ile ekle.")
+            }
+            try FileManager.default.createDirectory(
+                at: destination.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try await GitService.clone(url, to: destination, credential: app.credential(for: account))
+            await app.addRepository(at: destination, accountID: account)
+        }
+    }
+
+    /// Klasörü seçtirir ve listeye ekler; hesap, remote sahibine göre kendiliğinden atanır.
+    private func addLocalFolder() {
+        guard let folder = chooseFolder(startingAt: nil) else { return }
+        run("Klasör kontrol ediliyor…") {
+            guard let root = await GitService.repositoryRoot(for: folder) else {
+                throw GitError(message: "Bu klasör bir git reposu değil.")
+            }
+            await app.addRepository(at: root, accountID: nil)
+        }
+    }
+
+    private func run(_ label: String, _ work: @escaping () async throws -> Void) {
+        errorMessage = nil
+        working = label
         Task {
             do {
-                switch mode {
-                case .local:
-                    guard let localFolder else { return }
-                    working = "Klasör kontrol ediliyor…"
-                    guard let root = await GitService.repositoryRoot(for: localFolder) else {
-                        throw GitError(message: "Bu klasör bir git reposu değil.")
-                    }
-                    await app.addRepository(at: root, accountID: account)
-                case .github, .url:
-                    guard let destination else { return }
-                    let url = mode == .github
-                        ? repositories.first { $0.id == selectedRepoID }?.cloneURL ?? ""
-                        : cloneURL.trimmingCharacters(in: .whitespaces)
-                    if FileManager.default.fileExists(atPath: destination.path) {
-                        throw GitError(message: "\(destination.path) zaten var. Başka bir konum seç ya da klasörü \"Yerel klasör\" ile ekle.")
-                    }
-                    working = "Klonlanıyor…"
-                    try FileManager.default.createDirectory(
-                        at: destination.deletingLastPathComponent(),
-                        withIntermediateDirectories: true
-                    )
-                    try await GitService.clone(url, to: destination, credential: app.credential(for: account))
-                    await app.addRepository(at: destination, accountID: account)
-                }
+                try await work()
                 working = nil
                 dismiss()
             } catch {
@@ -307,5 +291,57 @@ struct AddRepoSheet: View {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+}
+
+private struct RepoResultRow: View {
+    let repo: GHRepo
+    let isSelected: Bool
+    let isListed: Bool
+    let select: () -> Void
+
+    @Environment(\.lane) private var lane
+    @State private var isHovered = false
+
+    private var owner: String {
+        repo.fullName.split(separator: "/").first.map(String.init) ?? ""
+    }
+
+    var body: some View {
+        Button(action: select) {
+            HStack(spacing: 8) {
+                Text(repo.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(isSelected ? lane.text : Color.primary)
+                Text(owner)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: 8)
+                if isListed {
+                    Text("Listede")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.textSecondary)
+                } else if !repo.isPrivate {
+                    Text("Herkese açık")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(
+                isSelected ? lane.soft : (isHovered ? Theme.raised.opacity(0.6) : .clear),
+                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .opacity(isListed && !isSelected ? 0.6 : 1)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .animation(.easeOut(duration: 0.14), value: isSelected)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .help(repo.description ?? repo.fullName)
     }
 }

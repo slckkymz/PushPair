@@ -54,7 +54,9 @@ struct GitService: Sendable {
         if check, !result.succeeded {
             let message = result.errorOutput.trimmingCharacters(in: .whitespacesAndNewlines)
             let fallback = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw GitError(message: message.isEmpty ? (fallback.isEmpty ? "git komutu başarısız oldu (\(result.status))." : fallback) : message)
+            // Bazı hatalar (ör. birleştirme çakışması) stdout'a yazılır; ikisini de taşı.
+            let combined = [message, fallback].filter { !$0.isEmpty }.joined(separator: "\n")
+            throw GitError(message: combined.isEmpty ? "git komutu başarısız oldu (\(result.status))." : combined)
         }
         return result
     }
@@ -137,6 +139,30 @@ struct GitService: Sendable {
 
     func createBranch(_ name: String) async throws {
         try await run(["switch", "-c", name])
+    }
+
+    // MARK: Saklanan değişiklikler
+
+    /// Dal değiştirirken geride bırakılan değişikliklerin stash mesajı.
+    static func stashMessage(for branch: String) -> String { "PushPair: \(branch)" }
+
+    /// Çalışma dizinindeki tüm değişiklikleri (takip edilmeyen dosyalar dahil) saklar.
+    func stashChanges(message: String) async throws {
+        try await run(["stash", "push", "--include-untracked", "-m", message])
+    }
+
+    /// Verilen mesajla saklanmış en yeni stash'in adı (ör. "stash@{0}").
+    func stashReference(message: String) async -> String? {
+        guard let result = try? await run(["stash", "list", "--format=%gd%x1f%gs"], check: false), result.succeeded else { return nil }
+        for line in result.output.split(separator: "\n") {
+            let parts = line.split(separator: "\u{1f}", maxSplits: 1).map(String.init)
+            if parts.count == 2, parts[1].hasSuffix(message) { return parts[0] }
+        }
+        return nil
+    }
+
+    func popStash(_ reference: String) async throws {
+        try await run(["stash", "pop", reference])
     }
 
     // MARK: Geçmiş

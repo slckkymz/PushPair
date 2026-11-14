@@ -20,11 +20,10 @@ struct DiffView: View {
                     Text("−\(diff.deletions)")
                         .foregroundStyle(Theme.deletionText)
                 }
-                .font(.system(size: 12, weight: .semibold))
-                .padding(.horizontal, 14)
-                .frame(height: 34)
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .padding(.horizontal, 18)
+                .frame(height: 44)
 
-                Divider()
                 content(for: diff)
             }
         } else {
@@ -43,8 +42,7 @@ struct DiffView: View {
                 ScrollView([.vertical, .horizontal]) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(diff.lines.prefix(Self.lineLimit)) { line in
-                            DiffLineRow(line: line)
-                                .frame(minWidth: proxy.size.width, alignment: .leading)
+                            DiffLineRow(line: line, minWidth: proxy.size.width)
                         }
                         if diff.lines.count > Self.lineLimit {
                             Text("Fark çok uzun; ilk \(Self.lineLimit) satır gösteriliyor.")
@@ -60,6 +58,8 @@ struct DiffView: View {
 
 private struct DiffLineRow: View {
     let line: DiffLine
+    /// Satır arka planı, görünür alanın tamamını kaplasın.
+    let minWidth: CGFloat
 
     private var background: Color {
         switch line.kind {
@@ -78,27 +78,34 @@ private struct DiffLineRow: View {
         }
     }
 
+    private var signColor: Color {
+        switch line.kind {
+        case .addition: Theme.additionText
+        case .deletion: Theme.deletionText
+        default: Theme.textTertiary
+        }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             number(line.oldNumber)
             number(line.newNumber)
             Text(sign)
-                .foregroundStyle(.secondary)
-                .frame(width: 20)
+                .foregroundStyle(signColor)
+                .frame(width: 26)
             Text(line.text)
                 .foregroundStyle(line.kind == .hunk ? Theme.diffHunkText : Color.primary)
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.trailing, 16)
         }
         .font(.system(size: 12, design: .monospaced))
-        .frame(height: 20)
+        .frame(minWidth: minWidth, minHeight: 22, maxHeight: 22, alignment: .leading)
         .background(background)
     }
 
     private func number(_ value: Int?) -> some View {
         Text(value.map(String.init) ?? "")
-            .foregroundStyle(.secondary)
-            .frame(width: 44, alignment: .trailing)
-            .padding(.trailing, 6)
+            .foregroundStyle(Theme.textTertiary)
+            .frame(width: 40, alignment: .trailing)
     }
 }

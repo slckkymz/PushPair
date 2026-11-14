@@ -214,3 +214,43 @@ struct GHCLIParsingTests {
         #expect(GHCLI.parseLogins(text) == ["birinci", "ikinci-hesap"])
     }
 }
+
+struct GitErrorExplainerTests {
+    private let checkoutError = """
+    error: Your local changes to the following files would be overwritten by checkout:
+    \tpackage.json
+    \tsrc/app.ts
+    Please commit your changes or stash them before you switch branches.
+    Aborting
+    """
+
+    @Test func listsFilesBlockingCheckout() {
+        let problem = GitErrorExplainer.explain(checkoutError)
+        #expect(problem.title == "Dal değiştirilemedi")
+        #expect(problem.files == ["package.json", "src/app.ts"])
+        #expect(problem.nextStep != nil)
+        #expect(problem.detail == checkoutError)
+    }
+
+    @Test func explainsRejectedPush() {
+        let raw = " ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs"
+        #expect(GitErrorExplainer.explain(raw).title == "Push reddedildi")
+    }
+
+    @Test func listsConflictedFiles() {
+        let raw = "Auto-merging a.txt\nCONFLICT (content): Merge conflict in a.txt\nAutomatic merge failed; fix conflicts and then commit the result."
+        #expect(GitErrorExplainer.explain(raw).files == ["a.txt"])
+    }
+
+    @Test func keepsUnknownGitOutputAsDetail() {
+        let problem = GitErrorExplainer.explain("fatal: something odd")
+        #expect(problem.detail == "fatal: something odd")
+        #expect(problem.nextStep == nil)
+    }
+
+    @Test func showsAppMessagesAsIs() {
+        let problem = GitErrorExplainer.explain("Dal seçili değil.")
+        #expect(problem.message == "Dal seçili değil.")
+        #expect(problem.detail == nil)
+    }
+}

@@ -126,7 +126,7 @@ final class AppModel {
 
     private func nextColorIndex() -> Int {
         let used = Set(accounts.map(\.colorIndex))
-        return (0..<Theme.accountColors.count).first { !used.contains($0) } ?? accounts.count
+        return (0..<Theme.lanes.count).first { !used.contains($0) } ?? accounts.count
     }
 
     // MARK: Repolar
