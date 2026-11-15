@@ -2,14 +2,24 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(AppModel.self) private var app
+    @AppStorage("sidebarHidden") private var isSidebarHidden = false
+    @AppStorage("sidebarWidth") private var sidebarWidth = 236.0
+    /// Sürükleme başladığındaki genişlik.
+    @State private var dragStartWidth: Double?
+
+    private static let widthRange = 200.0...380.0
 
     var body: some View {
         @Bindable var app = app
 
         HStack(spacing: 0) {
-            // Üstteki boşluk pencere düğmelerine (kapat, küçült, büyüt) yer bırakır.
-            SidebarView(topInset: 40)
-                .frame(width: 236)
+            if !isSidebarHidden {
+                // Üstteki boşluk pencere düğmelerine (kapat, küçült, büyüt) yer bırakır.
+                SidebarView(topInset: 40, showsToggle: true)
+                    .frame(width: sidebarWidth)
+                    .overlay(alignment: .trailing) { resizeHandle }
+                    .transition(.move(edge: .leading))
+            }
 
             Group {
                 if let repository = app.selectedRepository {
@@ -35,7 +45,16 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.ground)
         }
+        .overlay(alignment: .topLeading) {
+            if isSidebarHidden {
+                SidebarToggle()
+                    .padding(.leading, 80)
+                    .padding(.top, 17)
+                    .transition(.opacity)
+            }
+        }
         .ignoresSafeArea(.container, edges: .top)
+        .animation(.snappy(duration: 0.28), value: isSidebarHidden)
         .animation(.easeOut(duration: 0.22), value: app.selectedRepoID)
         .sheet(isPresented: $app.isAddingRepository) {
             AddRepoSheet()
@@ -43,9 +62,52 @@ struct ContentView: View {
     }
 }
 
+extension ContentView {
+    /// Kenar çubuğunun sağ kenarı; sürükleyerek genişlik ayarlanır.
+    private var resizeHandle: some View {
+        Color.clear
+            .frame(width: 8)
+            .contentShape(Rectangle())
+            .pointerStyle(.columnResize)
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        let start = dragStartWidth ?? sidebarWidth
+                        dragStartWidth = start
+                        let proposed = start + value.translation.width
+                        sidebarWidth = min(max(proposed, Self.widthRange.lowerBound), Self.widthRange.upperBound)
+                    }
+                    .onEnded { _ in dragStartWidth = nil }
+            )
+            .offset(x: 4)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Kenar çubuğunu gizleyip gösteren düğme.
+struct SidebarToggle: View {
+    @AppStorage("sidebarHidden") private var isSidebarHidden = false
+
+    var body: some View {
+        Button {
+            isSidebarHidden.toggle()
+        } label: {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isSidebarHidden ? "Kenar çubuğunu göster (⌃⌘S)" : "Kenar çubuğunu gizle (⌃⌘S)")
+        .accessibilityLabel(isSidebarHidden ? "Kenar çubuğunu göster" : "Kenar çubuğunu gizle")
+    }
+}
+
 struct SidebarView: View {
     @Environment(AppModel.self) private var app
     var topInset: CGFloat = 14
+    var showsToggle = false
 
     var body: some View {
         let unassigned = app.repositories(for: nil)
@@ -101,6 +163,13 @@ struct SidebarView: View {
             .padding(12)
         }
         .background(Theme.sidebar)
+        .overlay(alignment: .topTrailing) {
+            if showsToggle {
+                SidebarToggle()
+                    .padding(.trailing, 8)
+                    .padding(.top, 6)
+            }
+        }
     }
 }
 

@@ -7,6 +7,7 @@ struct RepoDetailView: View {
     @State private var isCreatingBranch = false
     @State private var newBranchName = ""
     @Namespace private var tabSpace
+    @AppStorage("sidebarHidden") private var isSidebarHidden = false
 
     private var lane: Lane { Theme.lane(model.account?.colorIndex) }
 
@@ -122,7 +123,9 @@ struct RepoDetailView: View {
 
             identityMenu
         }
-        .padding(.horizontal, 20)
+        .padding(.trailing, 20)
+        // Kenar çubuğu gizliyken pencere düğmelerine ve göster düğmesine yer bırak.
+        .padding(.leading, isSidebarHidden ? 116 : 20)
         .frame(height: 62)
         .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
         .animation(.easeOut(duration: 0.15), value: model.activity)

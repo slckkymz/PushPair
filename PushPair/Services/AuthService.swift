@@ -42,6 +42,9 @@ enum GHCLI {
 
 /// GitHub OAuth device flow: tarayıcıda tek kullanımlık kodla giriş.
 enum DeviceFlow {
+    /// PushPair'in GitHub'daki OAuth App kimliği. Gizli değildir; cihaz akışında secret kullanılmaz.
+    static let clientID = "Ov23liWkZ0SezBtN81zq"
+
     struct Code: Decodable, Sendable {
         let deviceCode: String
         let userCode: String

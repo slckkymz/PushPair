@@ -140,7 +140,6 @@ private struct AccountCard: View {
 private struct AddAccountPanel: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
-    @AppStorage("oauthClientID") private var clientID = ""
 
     @State private var ghLogins: [String] = []
     @State private var hasCheckedGH = false
@@ -218,7 +217,7 @@ private struct AddAccountPanel: View {
     private var browserSection: some View {
         card {
             Text("Tarayıcı ile giriş").fontWeight(.semibold)
-            Text("GitHub'da açılan sayfaya tek kullanımlık kodu girersin. Kendi OAuth App'inin Client ID'si gerekir; uygulamada \"Enable Device Flow\" açık olmalı.")
+            Text("Tarayıcıda GitHub açılır; uygulamadaki kodu girip onaylarsın. O an tarayıcıda hangi hesapla oturum açıksa o eklenir.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -240,19 +239,15 @@ private struct AddAccountPanel: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                HStack {
-                    TextField("OAuth Client ID", text: $clientID)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
-                    Button("Tarayıcıda aç") { startBrowserLogin() }
-                        .disabled(clientID.trimmingCharacters(in: .whitespaces).isEmpty || working != nil)
-                }
+                Button("Tarayıcıda aç") { startBrowserLogin() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(working != nil)
             }
         }
     }
 
     private func startBrowserLogin() {
-        let id = clientID.trimmingCharacters(in: .whitespaces)
+        let id = DeviceFlow.clientID
         message = nil
         browserTask = Task {
             do {

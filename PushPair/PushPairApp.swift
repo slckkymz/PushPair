@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct PushPairApp: App {
     @State private var app = AppModel()
+    @AppStorage("sidebarHidden") private var isSidebarHidden = false
 
     var body: some Scene {
         WindowGroup {
@@ -20,6 +21,10 @@ struct PushPairApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Repo Ekle veya Klonla…") { app.isAddingRepository = true }
                     .keyboardShortcut("o")
+            }
+            CommandGroup(replacing: .sidebar) {
+                Button(isSidebarHidden ? "Kenar Çubuğunu Göster" : "Kenar Çubuğunu Gizle") { isSidebarHidden.toggle() }
+                    .keyboardShortcut("s", modifiers: [.control, .command])
             }
             #if DEBUG
             ErrorSampleCommands(app: app)
