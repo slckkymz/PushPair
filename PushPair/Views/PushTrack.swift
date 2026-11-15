@@ -40,12 +40,12 @@ struct PushTrack: View {
             HStack(spacing: 8) {
                 Button("Fetch") { Task { await model.fetch() } }
                     .buttonStyle(.quiet)
-                    .help("Uzak depodaki değişiklikleri kontrol et")
+                    .help("GitHub'da yeni commit var mı diye bak")
 
                 Button(status.behind > 0 ? "Pull \(status.behind)" : "Pull") { Task { await model.pull() } }
                     .buttonStyle(.quiet)
                     .disabled(!isPublished)
-                    .help("Uzak depodaki commit'leri al")
+                    .help("GitHub'daki yeni commit'leri indir")
 
                 Button {
                     Task { await model.push() }
@@ -60,7 +60,7 @@ struct PushTrack: View {
                 }
                 .buttonStyle(LaneButtonStyle(prominent: needsPush))
                 .disabled(status.branch == nil)
-                .help(isPublished ? "Yerel commit'leri gönder" : "Dalı uzak depoya yayınla")
+                .help(isPublished ? "Commit'lerini GitHub'a gönder" : "Bu branch'i GitHub'a gönder")
             }
             .disabled(model.isBusy)
         }
@@ -169,26 +169,26 @@ struct PushTrack: View {
     // MARK: Metinler
 
     private var localText: String {
-        if status.branch == nil { return "Dal seçili değil" }
-        if !isPublished { return "Dal yalnızca bu bilgisayarda" }
-        return status.ahead > 0 ? "\(status.ahead) commit gönderilmeyi bekliyor" : "Gönderilecek commit yok"
+        if status.branch == nil { return "Branch seçili değil" }
+        if !isPublished { return "Branch henüz GitHub'da yok" }
+        return status.ahead > 0 ? "\(status.ahead) commit push bekliyor" : "Push bekleyen commit yok"
     }
 
     private var remoteTitle: String {
-        guard let remote = model.remote else { return "Uzak depo" }
+        guard let remote = model.remote else { return "Remote" }
         return remote.isGitHub ? "GitHub" : remote.host
     }
 
     private var remoteText: String {
-        if model.isPushing { return "Alınıyor…" }
-        if model.isPulling { return "Gönderiyor…" }
-        if !isPublished { return "Henüz yayınlanmadı" }
+        if model.isPushing { return "Push ediliyor…" }
+        if model.isPulling { return "Pull ediliyor…" }
+        if !isPublished { return "Branch yayınlanmadı" }
         if status.behind > 0 { return "\(status.behind) yeni commit var" }
-        return status.ahead > 0 ? "\(status.ahead) commit geride" : "Güncel"
+        return status.ahead > 0 ? "\(status.ahead) commit eksik" : "Güncel"
     }
 
     private var pushTitle: String {
-        if model.isPushing { return "Gönderiliyor" }
+        if model.isPushing { return "Push ediliyor" }
         if !isPublished { return "Yayınla" }
         return status.ahead > 0 ? "Push \(status.ahead)" : "Push"
     }

@@ -28,10 +28,10 @@ struct ContentView: View {
                         .transition(.opacity)
                 } else {
                     ContentUnavailableView {
-                        Label("Repo seçili değil", systemImage: "folder")
+                        Label("Bir repo seç", systemImage: "folder")
                     } description: {
                         Text(app.accounts.isEmpty
-                            ? "Önce bir GitHub hesabı ekle, sonra repo klonla ya da yerel bir klasör seç."
+                            ? "Önce bir GitHub hesabı ekle, sonra bir repo klonla ya da bilgisayarındaki bir repoyu ekle."
                             : "Soldan bir repo seç ya da yeni bir repo ekle.")
                     } actions: {
                         if app.accounts.isEmpty {
@@ -199,7 +199,7 @@ private struct AccountDeck: View {
                     }
                     .lineLimit(1)
                 } else {
-                    Text("Hesap atanmamış")
+                    Text("Hesaba bağlı değil")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.textSecondary)
                 }
@@ -279,7 +279,7 @@ private struct RepoRow: View {
                     }
                 }
                 Divider()
-                Button("Hesap atama") {
+                Button("Hesap bağlantısını kaldır") {
                     Task { await app.setAccount(nil, for: repository.id) }
                 }
             }

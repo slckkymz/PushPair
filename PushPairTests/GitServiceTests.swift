@@ -121,6 +121,101 @@ struct GitServiceTests {
         #expect(await git.stashReference(message: message) == nil)
     }
 
+    @Test func discardsChangesAndTrashesNewFiles() async throws {
+        let (git, directory) = try await makeRepository()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        try write("bir\n", to: "a.txt", in: directory)
+        try write("sil\n", to: "b.txt", in: directory)
+        try await git.commit(files: try await git.status().files, summary: "ilk", body: "")
+
+        try write("değişti\n", to: "a.txt", in: directory)
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("b.txt"))
+        try write("yeni\n", to: "c.txt", in: directory)
+        #expect(try await git.status().files.count == 3)
+
+        try await git.discard(try await git.status().files)
+        #expect(try await git.status().files.isEmpty)
+        #expect(try String(contentsOf: directory.appendingPathComponent("a.txt"), encoding: .utf8) == "bir\n")
+        #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("b.txt").path))
+        #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("c.txt").path))
+    }
+
+    @Test func undoesLastCommitKeepingChanges() async throws {
+        let (git, directory) = try await makeRepository()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        try write("bir\n", to: "a.txt", in: directory)
+        try await git.commit(files: try await git.status().files, summary: "ilk", body: "")
+        #expect(await git.hasParentCommit() == false)
+
+        try write("iki\n", to: "a.txt", in: directory)
+        try await git.commit(files: try await git.status().files, summary: "ikinci", body: "")
+        #expect(await git.hasParentCommit())
+
+        try await git.undoLastCommit()
+        #expect(try await git.log().map(\.subject) == ["ilk"])
+        #expect(try await git.status().files.map(\.path) == ["a.txt"])
+    }
+
+    @Test func resolvesMergeConflictAndCommits() async throws {
+        let (git, directory) = try await makeRepository()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        try write("ortak\nsatır\nson\n", to: "a.txt", in: directory)
+        try await git.commit(files: try await git.status().files, summary: "ilk", body: "")
+        let main = try #require(try await git.status().branch)
+
+        try await git.createBranch("ozellik")
+        try write("ortak\ngelen\nson\n", to: "a.txt", in: directory)
+        try await git.commit(files: try await git.status().files, summary: "gelen", body: "")
+
+        try await git.switchBranch(main)
+        try write("ortak\nbenim\nson\n", to: "a.txt", in: directory)
+        try await git.commit(files: try await git.status().files, summary: "benim", body: "")
+
+        await #expect(throws: GitError.self) { try await git.merge("ozellik") }
+        #expect(await git.isMerging())
+        var status = try await git.status()
+        #expect(status.files.map(\.status) == [.conflicted])
+
+        let text = try String(contentsOf: directory.appendingPathComponent("a.txt"), encoding: .utf8)
+        let segments = try #require(ConflictParser.parse(text))
+        #expect(ConflictParser.conflictCount(in: segments) == 1)
+        let resolved = try #require(ConflictParser.resolve(segments, choices: [0: .both]))
+        #expect(resolved == "ortak\nbenim\ngelen\nson\n")
+
+        try await git.resolveConflict("a.txt", content: resolved)
+        status = try await git.status()
+        #expect(status.files.map(\.status) == [.modified])
+
+        try await git.commit(files: status.files, summary: "birleştir", body: "")
+        #expect(await git.isMerging() == false)
+        #expect(try await git.status().files.isEmpty)
+
+        try await git.deleteBranch("ozellik", force: false)
+        #expect(try await git.branches() == [main])
+    }
+
+    @Test func refusesToDeleteUnmergedBranchUnlessForced() async throws {
+        let (git, directory) = try await makeRepository()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        try write("bir\n", to: "a.txt", in: directory)
+        try await git.commit(files: try await git.status().files, summary: "ilk", body: "")
+        let main = try #require(try await git.status().branch)
+
+        try await git.createBranch("deneme")
+        try write("iki\n", to: "a.txt", in: directory)
+        try await git.commit(files: try await git.status().files, summary: "dalda", body: "")
+        try await git.renameBranch("deneme", to: "yeni-ad")
+        try await git.switchBranch(main)
+
+        await #expect(throws: GitError.self) { try await git.deleteBranch("yeni-ad", force: false) }
+        try await git.deleteBranch("yeni-ad", force: true)
+        #expect(try await git.branches() == [main])
+    }
+
     @Test func findsRepositoryRoot() async throws {
         let (_, directory) = try await makeRepository()
         defer { try? FileManager.default.removeItem(at: directory) }

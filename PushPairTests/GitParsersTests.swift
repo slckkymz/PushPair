@@ -226,7 +226,7 @@ struct GitErrorExplainerTests {
 
     @Test func listsFilesBlockingCheckout() {
         let problem = GitErrorExplainer.explain(checkoutError)
-        #expect(problem.title == "Dal değiştirilemedi")
+        #expect(problem.title == "Branch değiştirilemedi")
         #expect(problem.files == ["package.json", "src/app.ts"])
         #expect(problem.nextStep != nil)
         #expect(problem.detail == checkoutError)
@@ -234,7 +234,7 @@ struct GitErrorExplainerTests {
 
     @Test func explainsRejectedPush() {
         let raw = " ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs"
-        #expect(GitErrorExplainer.explain(raw).title == "Push reddedildi")
+        #expect(GitErrorExplainer.explain(raw).title == "Push yapılamadı")
     }
 
     @Test func listsConflictedFiles() {
@@ -252,5 +252,25 @@ struct GitErrorExplainerTests {
         let problem = GitErrorExplainer.explain("Dal seçili değil.")
         #expect(problem.message == "Dal seçili değil.")
         #expect(problem.detail == nil)
+    }
+}
+
+struct ConflictParserTests {
+    @Test func splitsTextAndConflicts() throws {
+        let text = "bir\n<<<<<<< HEAD\nbenim\n=======\ngelen\n>>>>>>> dal\nson"
+        let segments = try #require(ConflictParser.parse(text))
+        #expect(segments == [.text(["bir"]), .conflict(ours: ["benim"], theirs: ["gelen"]), .text(["son"])])
+        #expect(ConflictParser.resolve(segments, choices: [0: .theirs]) == "bir\ngelen\nson")
+        #expect(ConflictParser.resolve(segments, choices: [:]) == nil)
+    }
+
+    @Test func skipsBaseSectionInDiff3Style() throws {
+        let text = "<<<<<<< HEAD\nbenim\n||||||| ata\neski\n=======\ngelen\n>>>>>>> dal"
+        let segments = try #require(ConflictParser.parse(text))
+        #expect(segments == [.conflict(ours: ["benim"], theirs: ["gelen"])])
+    }
+
+    @Test func rejectsUnterminatedMarkers() {
+        #expect(ConflictParser.parse("<<<<<<< HEAD\nbenim\n=======\ngelen") == nil)
     }
 }

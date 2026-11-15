@@ -179,6 +179,7 @@ struct LaneButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 13, weight: filled ? .bold : .medium))
             .lineLimit(1)
+            .layoutPriority(1)
             .padding(.horizontal, 14)
             .frame(height: height)
             .foregroundStyle(filled ? lane.ink : (isEnabled ? Color.primary : Theme.textTertiary))

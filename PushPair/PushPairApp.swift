@@ -26,9 +26,6 @@ struct PushPairApp: App {
                 Button(isSidebarHidden ? "Kenar Çubuğunu Göster" : "Kenar Çubuğunu Gizle") { isSidebarHidden.toggle() }
                     .keyboardShortcut("s", modifiers: [.control, .command])
             }
-            #if DEBUG
-            ErrorSampleCommands(app: app)
-            #endif
         }
 
         Settings {

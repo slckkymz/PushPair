@@ -27,16 +27,16 @@ struct DiffView: View {
                 content(for: diff)
             }
         } else {
-            ContentUnavailableView("Bir dosya seç", systemImage: "doc.text", description: Text("Farkı görmek için listeden bir dosya seç."))
+            ContentUnavailableView("Bir dosya seç", systemImage: "doc.text", description: Text("Değişiklikleri görmek için soldan bir dosya seç."))
         }
     }
 
     @ViewBuilder
     private func content(for diff: FileDiff) -> some View {
         if diff.isBinary {
-            ContentUnavailableView("İkili dosya", systemImage: "doc.zipper", description: Text("Bu dosyanın farkı metin olarak gösterilemiyor."))
+            ContentUnavailableView("Bu dosya önizlenemiyor", systemImage: "doc.zipper", description: Text("Resim, arşiv gibi dosyaların içeriği burada gösterilemez."))
         } else if diff.lines.isEmpty {
-            ContentUnavailableView("Gösterilecek fark yok", systemImage: "equal.circle")
+            ContentUnavailableView("Gösterilecek değişiklik yok", systemImage: "equal.circle")
         } else {
             GeometryReader { proxy in
                 ScrollView([.vertical, .horizontal]) {
@@ -45,7 +45,7 @@ struct DiffView: View {
                             DiffLineRow(line: line, minWidth: proxy.size.width)
                         }
                         if diff.lines.count > Self.lineLimit {
-                            Text("Fark çok uzun; ilk \(Self.lineLimit) satır gösteriliyor.")
+                            Text("Dosya çok uzun; yalnızca ilk \(Self.lineLimit) satır gösteriliyor.")
                                 .foregroundStyle(.secondary)
                                 .padding(12)
                         }

@@ -7,7 +7,7 @@ struct PullRequestsView: View {
     var body: some View {
         Group {
             if let notice = model.pullRequestNotice {
-                ContentUnavailableView("Pull request kullanılamıyor", systemImage: "exclamationmark.bubble", description: Text(notice))
+                ContentUnavailableView("Pull request açılamıyor", systemImage: "exclamationmark.bubble", description: Text(notice))
             } else {
                 HSplitView {
                     list
@@ -77,11 +77,11 @@ struct PullRequestsView: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Bu dal için pull request aç")
+            Text("Bu branch için pull request aç")
                 .font(.headline)
 
             if let existing = model.existingPullRequest {
-                Label("Bu dal için zaten açık bir pull request var: #\(existing.number)", systemImage: "info.circle")
+                Label("Bu branch için zaten açık bir pull request var: #\(existing.number)", systemImage: "info.circle")
                     .foregroundStyle(.secondary)
                 Button("GitHub'da aç") {
                     if let url = URL(string: existing.htmlURL) { openURL(url) }
@@ -90,13 +90,13 @@ struct PullRequestsView: View {
                 Spacer()
             } else {
                 HStack(spacing: 8) {
-                    TextField("Hedef dal", text: $model.baseBranch)
+                    TextField("Hedef branch", text: $model.baseBranch)
                         .font(.system(size: 12, design: .monospaced))
                         .fieldChrome()
                     Image(systemName: "arrow.left")
                         .foregroundStyle(.secondary)
-                        .accessibilityLabel("hedef dal, kaynak daldan alır")
-                    Text(model.status.branch ?? "Dal yok")
+                        .accessibilityLabel("hedef branch, bu branch'teki değişiklikleri alır")
+                    Text(model.status.branch ?? "Branch yok")
                         .font(.system(size: 12, design: .monospaced))
                         .lineLimit(1)
                         .padding(.horizontal, 8)
@@ -122,7 +122,7 @@ struct PullRequestsView: View {
                     .toggleStyle(.checkbox)
 
                 if model.status.branch == model.baseBranch {
-                    Label("Hedef dal ile bulunduğun dal aynı. PR açmak için önce başka bir dala geç ya da yeni dal oluştur.", systemImage: "info.circle")
+                    Label("Şu an hedef branch'in üzerindesin. Pull request açmak için önce başka bir branch'e geç ya da yeni branch oluştur.", systemImage: "info.circle")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -161,11 +161,11 @@ struct PullRequestsView: View {
     }
 
     private func noticeText(for account: Account) -> String {
-        var text = "PR, @\(account.login) adına açılacak."
+        var text = "Pull request @\(account.login) hesabıyla açılacak."
         if model.status.upstream == nil {
-            text += " Önce dal uzak depoya yayınlanır."
+            text += " Önce branch GitHub'a gönderilir."
         } else if model.status.ahead > 0 {
-            text += " Önce \(model.status.ahead) yerel commit push edilir."
+            text += " Önce \(model.status.ahead) commit push edilir."
         }
         return text
     }

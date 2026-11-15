@@ -56,7 +56,7 @@ struct GitService: Sendable {
             let fallback = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
             // Bazı hatalar (ör. birleştirme çakışması) stdout'a yazılır; ikisini de taşı.
             let combined = [message, fallback].filter { !$0.isEmpty }.joined(separator: "\n")
-            throw GitError(message: combined.isEmpty ? "git komutu başarısız oldu (\(result.status))." : combined)
+            throw GitError(message: combined.isEmpty ? "Git komutu çalışmadı (kod \(result.status))." : combined)
         }
         return result
     }
@@ -98,7 +98,78 @@ struct GitService: Sendable {
         var args = ["commit", "-m", summary]
         let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedBody.isEmpty { args += ["-m", trimmedBody] }
-        try await run(args + ["--"] + paths)
+        // Birleştirme sürerken git kısmi commit'e izin vermez; hazırlanan her şey commit edilir.
+        if await isMerging() {
+            try await run(args)
+        } else {
+            try await run(args + ["--"] + paths)
+        }
+    }
+
+    /// Son commit'i geri alır; değişiklikleri çalışma dizininde bırakır.
+    func undoLastCommit() async throws {
+        try await run(["reset", "--soft", "HEAD~1"])
+        // Dosyalar yeniden "değişti" olarak görünsün diye hazırlık alanını da boşalt.
+        try await run(["reset", "-q"])
+    }
+
+    func hasParentCommit() async -> Bool {
+        (try? await run(["rev-parse", "-q", "--verify", "HEAD~1"], check: false))?.succeeded == true
+    }
+
+    // MARK: Değişiklikleri atma
+
+    /// Dosyalardaki değişiklikleri atar. Yeni dosyalar silinmez, Çöp Kutusu'na taşınır.
+    func discard(_ files: [FileChange]) async throws {
+        for file in files {
+            switch file.status {
+            case .untracked:
+                try trash(file.path)
+            case .added:
+                try await run(["rm", "--cached", "-f", "-q", "--", file.path], check: false)
+                try trash(file.path)
+            case .renamed:
+                if let original = file.originalPath {
+                    try await run(["reset", "-q", "--", original, file.path], check: false)
+                    try await run(["checkout", "HEAD", "--", original])
+                }
+                try trash(file.path)
+            case .modified, .deleted, .conflicted:
+                try await run(["restore", "--staged", "--worktree", "--source=HEAD", "--", file.path])
+            }
+        }
+    }
+
+    private func trash(_ path: String) throws {
+        let url = directory.appendingPathComponent(path)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    }
+
+    // MARK: Birleştirme ve çakışmalar
+
+    func isMerging() async -> Bool {
+        (try? await run(["rev-parse", "-q", "--verify", "MERGE_HEAD"], check: false))?.succeeded == true
+    }
+
+    func merge(_ branch: String) async throws {
+        try await run(["merge", "--no-edit", branch])
+    }
+
+    func abortMerge() async throws {
+        try await run(["merge", "--abort"])
+    }
+
+    /// Çakışan dosyanın tamamı için bir tarafı seçer ve dosyayı çözülmüş olarak işaretler.
+    func resolveConflict(_ path: String, takingOurs: Bool) async throws {
+        try await run(["checkout", takingOurs ? "--ours" : "--theirs", "--", path])
+        try await run(["add", "--", path])
+    }
+
+    /// Elle çözülmüş içeriği yazar ve dosyayı çözülmüş olarak işaretler.
+    func resolveConflict(_ path: String, content: String) async throws {
+        try content.write(to: directory.appendingPathComponent(path), atomically: true, encoding: .utf8)
+        try await run(["add", "--", path])
     }
 
     func setIdentity(name: String, email: String) async throws {
@@ -139,6 +210,15 @@ struct GitService: Sendable {
 
     func createBranch(_ name: String) async throws {
         try await run(["switch", "-c", name])
+    }
+
+    func renameBranch(_ name: String, to newName: String) async throws {
+        try await run(["branch", "-m", name, newName])
+    }
+
+    /// `force` kapalıyken git, başka bir dala girmemiş commit'i olan dalı silmez.
+    func deleteBranch(_ name: String, force: Bool) async throws {
+        try await run(["branch", force ? "-D" : "-d", name])
     }
 
     // MARK: Saklanan değişiklikler

@@ -92,7 +92,7 @@ enum DeviceFlow {
                 "scope": "repo read:user user:email",
             ])
         } catch is DecodingError {
-            throw GitHubError(message: "Giriş başlatılamadı. Client ID'yi ve OAuth App'te \"Enable Device Flow\" ayarını kontrol et.")
+            throw GitHubError(message: "Giriş başlatılamadı. GitHub'daki OAuth uygulamasında \"Enable Device Flow\" açık mı kontrol et.")
         }
     }
 
@@ -115,7 +115,7 @@ enum DeviceFlow {
             case "slow_down":
                 interval += 5
             case "access_denied":
-                throw GitHubError(message: "Giriş tarayıcıda reddedildi.")
+                throw GitHubError(message: "Tarayıcıda girişe izin verilmedi.")
             case "expired_token":
                 throw GitHubError(message: "Kodun süresi doldu. Yeniden dene.")
             default:

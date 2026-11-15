@@ -6,6 +6,9 @@ struct RepoDetailView: View {
 
     @State private var isCreatingBranch = false
     @State private var newBranchName = ""
+    @State private var isRenamingBranch = false
+    @State private var renamedBranchName = ""
+    @State private var branchToDelete: String?
     @Namespace private var tabSpace
     @AppStorage("sidebarHidden") private var isSidebarHidden = false
 
@@ -31,7 +34,7 @@ struct RepoDetailView: View {
                     ContentUnavailableView {
                         Label("Klasör bulunamadı", systemImage: "folder.badge.questionmark")
                     } description: {
-                        Text("\(model.git.directory.path) şu an erişilebilir değil. Disk bağlı değilse bağlayıp tekrar dene.")
+                        Text("\(model.git.directory.path) şu an açılamıyor. Disk takılı değilse takıp tekrar dene.")
                     } actions: {
                         Button("Tekrar dene") { Task { await model.refreshAll() } }
                         if let repository = model.repository {
@@ -55,9 +58,47 @@ struct RepoDetailView: View {
         .tint(lane.fill)
         .animation(.snappy(duration: 0.28), value: model.tab)
         .navigationTitle(model.repository?.name ?? "PushPair")
-        .task { await model.refreshAll() }
+        .task {
+            await model.refreshAll()
+            // Arka planda düzenli fetch: uzak depodaki yeni commit'ler kendiliğinden görünsün.
+            while !Task.isCancelled {
+                await model.backgroundFetch(minimumInterval: 240)
+                try? await Task.sleep(for: .seconds(300))
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await model.refresh() }
+            Task {
+                await model.refresh()
+                await model.backgroundFetch(minimumInterval: 120)
+            }
+        }
+        .alert("Branch'i yeniden adlandır", isPresented: $isRenamingBranch) {
+            TextField("Yeni ad", text: $renamedBranchName)
+            Button("Yeniden adlandır") {
+                let name = renamedBranchName
+                Task { await model.renameCurrentBranch(to: name) }
+            }
+            Button("Vazgeç", role: .cancel) {}
+        } message: {
+            Text("Branch GitHub'a gönderildiyse oradaki adı değişmez; yeni adıyla tekrar yayınlaman gerekir.")
+        }
+        .confirmationDialog(
+            "\(branchToDelete ?? "") branch'i silinsin mi?",
+            isPresented: Binding(get: { branchToDelete != nil }, set: { if !$0 { branchToDelete = nil } }),
+            presenting: branchToDelete
+        ) { branch in
+            Button("Branch'i sil", role: .destructive) { Task { await model.deleteBranch(branch) } }
+        } message: { _ in
+            Text("Yalnızca bu bilgisayardaki branch silinir; GitHub'daki branch yerinde kalır.")
+        }
+        .confirmationDialog(
+            "\(model.forceDeleteCandidate ?? "") branch'inde merge edilmemiş commit'ler var",
+            isPresented: Binding(get: { model.forceDeleteCandidate != nil }, set: { if !$0 { model.forceDeleteCandidate = nil } }),
+            presenting: model.forceDeleteCandidate
+        ) { branch in
+            Button("Yine de sil", role: .destructive) { Task { await model.deleteBranch(branch, force: true) } }
+        } message: { _ in
+            Text("Bu commit'ler başka hiçbir branch'te yok. Branch'i silersen onlar da silinir.")
         }
         .overlay {
             if let message = model.errorMessage {
@@ -80,8 +121,8 @@ struct RepoDetailView: View {
                     .tint(lane.fill)
             }
         }
-        .alert("Yeni dal", isPresented: $isCreatingBranch) {
-            TextField("Dal adı", text: $newBranchName)
+        .alert("Yeni branch", isPresented: $isCreatingBranch) {
+            TextField("Branch adı", text: $newBranchName)
             Button("Oluştur") {
                 let name = newBranchName
                 newBranchName = ""
@@ -89,7 +130,7 @@ struct RepoDetailView: View {
             }
             Button("Vazgeç", role: .cancel) { newBranchName = "" }
         } message: {
-            Text("Dal, şu anki \(model.status.branch ?? "HEAD") üzerinden oluşturulur.")
+            Text("Yeni branch, şu anki \(model.status.branch ?? "HEAD") branch'inden açılır.")
         }
     }
 
@@ -142,12 +183,31 @@ struct RepoDetailView: View {
                 .disabled(branch == model.status.branch)
             }
             Divider()
-            Button("Yeni dal…") { isCreatingBranch = true }
+            Button("Yeni branch…") { isCreatingBranch = true }
+            if let current = model.status.branch {
+                Button("Bu branch'i yeniden adlandır…") {
+                    renamedBranchName = current
+                    isRenamingBranch = true
+                }
+                let others = model.branches.filter { $0 != current }
+                if !others.isEmpty {
+                    Menu("\(current) içine merge et") {
+                        ForEach(others, id: \.self) { branch in
+                            Button(branch) { Task { await model.merge(branch) } }
+                        }
+                    }
+                    Menu("Branch sil") {
+                        ForEach(others, id: \.self) { branch in
+                            Button(branch, role: .destructive) { branchToDelete = branch }
+                        }
+                    }
+                }
+            }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: 11, weight: .medium))
-                Text(model.status.branch ?? "Dal yok")
+                Text(model.status.branch ?? "Branch yok")
                     .font(.system(size: 12, design: .monospaced))
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
@@ -164,7 +224,7 @@ struct RepoDetailView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .disabled(model.isBusy)
-        .help("Dal değiştir")
+        .help("Branch değiştir")
     }
 
     /// Hangi hesapla çalışıldığını söyleyen, tıklanınca hesabı değiştiren hap.
@@ -173,7 +233,7 @@ struct RepoDetailView: View {
             HStack(spacing: 8) {
                 if let account = model.account {
                     AccountMark(colorIndex: account.colorIndex, size: 11)
-                    Text("@\(account.login) olarak çalışıyorsun")
+                    Text("@\(account.login) hesabıyla çalışıyorsun")
                 } else {
                     Text("Hesap seç")
                 }
@@ -200,7 +260,7 @@ struct RepoDetailView: View {
             }
             if model.account != nil {
                 Divider()
-                Button("Hesap atama") { Task { await model.setAccount(nil) } }
+                Button("Hesap bağlantısını kaldır") { Task { await model.setAccount(nil) } }
             }
         } label: {
             label()
@@ -269,8 +329,8 @@ struct RepoDetailView: View {
                 .foregroundStyle(Theme.statusModified)
                 .accessibilityHidden(true)
             Text(app.accounts.isEmpty
-                ? "Bu repoya hesap atanmamış. Push ve pull sistemdeki varsayılan kimlikle çalışır."
-                : "Bu repoya hesap atanmamış. Hangi hesapla çalışacağını sağ üstten seç.")
+                ? "Bu repo bir hesaba bağlı değil. Push ve pull, bilgisayarındaki varsayılan git hesabıyla yapılır."
+                : "Bu repo bir hesaba bağlı değil. Hangi hesapla çalışacağını sağ üstten seç.")
             Spacer()
             if app.accounts.isEmpty {
                 SettingsLink { Text("Hesap ekle") }
@@ -296,9 +356,9 @@ private struct BranchSwitchSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(target) dalına geç")
+                Text("\(target) branch'ine geç")
                     .font(.system(size: 18, weight: .bold))
-                Text("\(current) dalında commit edilmemiş \(model.status.files.count) değişiklik var. Bunlara ne olsun?")
+                Text("\(current) branch'inde commit edilmemiş \(model.status.files.count) değişiklik var. Bunları ne yapalım?")
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -306,13 +366,13 @@ private struct BranchSwitchSheet: View {
             VStack(spacing: 6) {
                 option(
                     .leave,
-                    title: "\(current) dalında bırak",
-                    detail: "Değişikliklerin saklanır ve çalışma dizini temizlenir. \(current) dalına döndüğünde tek tıkla geri yüklersin."
+                    title: "\(current) branch'inde beklet",
+                    detail: "Değişikliklerin kenara alınır. \(current) branch'ine döndüğünde tek tıkla geri getirirsin."
                 )
                 option(
                     .bring,
-                    title: "\(target) dalına taşı",
-                    detail: "Üzerinde çalıştıkların seninle yeni dala gelir. Aynı satırlar iki dalda farklıysa çakışma çıkabilir."
+                    title: "\(target) branch'ine taşı",
+                    detail: "Değişikliklerin seninle birlikte yeni branch'e gelir. İki branch'te aynı satırlar farklıysa çakışma çıkabilir."
                 )
             }
 
@@ -321,7 +381,7 @@ private struct BranchSwitchSheet: View {
                 Button("Vazgeç", role: .cancel) { dismiss() }
                     .buttonStyle(.quiet)
                     .keyboardShortcut(.cancelAction)
-                Button("Dala geç") {
+                Button("Geç") {
                     let selected = choice
                     dismiss()
                     Task { await model.switchBranch(target, changes: selected) }

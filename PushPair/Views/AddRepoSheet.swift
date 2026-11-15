@@ -26,7 +26,7 @@ struct AddRepoSheet: View {
                 Text("Repo ekle")
                     .font(.system(size: 18, weight: .bold))
                 Spacer()
-                Button("Bilgisayardaki klasörü ekle…") { addLocalFolder() }
+                Button("Bilgisayarımdan ekle…") { addLocalFolder() }
                     .buttonStyle(LaneButtonStyle(prominent: false, height: 30))
                     .disabled(working != nil)
             }
@@ -37,7 +37,7 @@ struct AddRepoSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 accountChips
 
-                TextField("Repo ara ya da adres yapıştır", text: $query)
+                TextField("Repo ara ya da repo adresini yapıştır", text: $query)
                     .focused($isSearchFocused)
                     .fieldChrome()
 
@@ -134,19 +134,19 @@ struct AddRepoSheet: View {
                     Text("\(pastedRemote.owner)/\(pastedRemote.name)")
                         .font(.system(size: 14, weight: .semibold))
                     Text(pastedRemote.isSSH
-                        ? "SSH adresi; kimliği SSH ayarların belirler."
-                        : "Bu adres \(selectedAccount.map { "@\($0.login)" } ?? "sistemdeki") kimliğiyle klonlanacak.")
+                        ? "SSH adresi: hangi hesabın kullanılacağını SSH ayarların belirler."
+                        : "Bu repo \(selectedAccount.map { "@\($0.login) hesabıyla" } ?? "varsayılan git hesabıyla") klonlanacak.")
                         .foregroundStyle(Theme.textSecondary)
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if isLoading {
-                ProgressView("Repolar alınıyor…")
+                ProgressView("Repolar yükleniyor…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if selectedAccount == nil {
                 message("Repoları görmek için bir hesap seç.")
             } else if filteredRepositories.isEmpty {
-                message(query.isEmpty ? "Bu hesapta repo bulunamadı." : "“\(query)” ile eşleşen repo yok.")
+                message(query.isEmpty ? "Bu hesapta repo bulunamadı." : "“\(query)” adında bir repo bulunamadı.")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 2) {
@@ -206,7 +206,7 @@ struct AddRepoSheet: View {
     private var footer: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Klonlanacağı yer")
+                Text("İndirileceği klasör")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.textSecondary)
                 Text(((destination?.path ?? baseDirectory) as NSString).abbreviatingWithTildeInPath)
@@ -256,7 +256,7 @@ struct AddRepoSheet: View {
         let account = accountID
         run("Klonlanıyor…") {
             if FileManager.default.fileExists(atPath: destination.path) {
-                throw GitError(message: "\(destination.path) zaten var. Başka bir yer seç ya da klasörü \"Bilgisayardaki klasörü ekle\" ile ekle.")
+                throw GitError(message: "\(destination.path) klasörü zaten var. Başka bir klasör seç ya da bu klasörü \"Bilgisayarımdan ekle\" ile ekle.")
             }
             try FileManager.default.createDirectory(
                 at: destination.deletingLastPathComponent(),
@@ -318,7 +318,7 @@ private struct RepoResultRow: View {
                     .foregroundStyle(Theme.textSecondary)
                 Spacer(minLength: 8)
                 if isListed {
-                    Text("Listede")
+                    Text("Zaten ekli")
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.textSecondary)
                 } else if !repo.isPrivate {

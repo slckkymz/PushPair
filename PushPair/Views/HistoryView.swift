@@ -28,7 +28,7 @@ struct HistoryView: View {
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         if model.unpushed.contains(commit.sha) {
-                            Label("yerel", systemImage: "arrow.up")
+                            Label("push edilmedi", systemImage: "arrow.up")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(lane.text)
                                 .help("Henüz push edilmedi")

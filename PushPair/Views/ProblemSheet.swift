@@ -55,7 +55,7 @@ struct ProblemSheet: View {
 
             if let nextStep = problem.nextStep {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Ne yapmalı")
+                    Text("Ne yapmalısın?")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Theme.textSecondary)
                     Text(nextStep)
@@ -82,7 +82,7 @@ struct ProblemSheet: View {
 
             HStack(spacing: 8) {
                 if problem.detail != nil {
-                    Button(showsDetail ? "Git çıktısını gizle" : "Git çıktısını göster") {
+                    Button(showsDetail ? "Teknik ayrıntıyı gizle" : "Teknik ayrıntıyı göster") {
                         showsDetail.toggle()
                     }
                     .buttonStyle(.plain)

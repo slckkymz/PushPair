@@ -1,59 +1,149 @@
+import AppKit
 import SwiftUI
 
 struct ChangesView: View {
     @Bindable var model: RepoViewModel
     @Environment(\.lane) private var lane
 
+    /// Atılması için onay beklenen dosyalar.
+    @State private var discardTarget: [FileChange] = []
+    @State private var isConfirmingDiscard = false
+
+    private var selectedFile: FileChange? {
+        model.status.files.first { $0.path == model.selectedPath }
+    }
+
     var body: some View {
         HSplitView {
             VStack(spacing: 0) {
+                if model.isMerging {
+                    mergeNotice
+                }
                 if model.stashedReference != nil {
                     stashNotice
                 }
                 fileList
+                if let commit = model.undoableCommit {
+                    undoRow(commit)
+                }
                 Rectangle().fill(Theme.line).frame(height: 1)
                 commitForm
             }
             .frame(minWidth: 280, idealWidth: 340, maxWidth: 460, maxHeight: .infinity)
             .background(Theme.ground)
+            .animation(.snappy(duration: 0.25), value: model.undoableCommit)
+            .animation(.snappy(duration: 0.25), value: model.isMerging)
 
-            Group {
-                if model.status.files.isEmpty {
-                    Text("Gösterilecek fark yok")
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    DiffView(diff: model.fileDiff)
-                }
-            }
-                .id(model.fileDiff?.path)
+            detail
+                .id(model.selectedPath)
                 .transition(.opacity.combined(with: .offset(y: 6)))
                 .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.ground)
-                .animation(.easeOut(duration: 0.2), value: model.fileDiff?.path)
+                .animation(.easeOut(duration: 0.2), value: model.selectedPath)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: model.selectedPath) { await model.loadDiff() }
+        .confirmationDialog(discardTitle, isPresented: $isConfirmingDiscard) {
+            Button("Değişiklikleri geri al", role: .destructive) {
+                let files = discardTarget
+                Task { await model.discard(files) }
+            }
+        } message: {
+            Text("Dosyalar son commit'teki haline döner ve bu işlemin geri dönüşü yoktur. Yeni eklediğin dosyalar Çöp Kutusu'na taşınır.")
+        }
+    }
+
+    private var discardTitle: String {
+        discardTarget.count == 1
+            ? "\((discardTarget[0].path as NSString).lastPathComponent) dosyasındaki değişiklikler geri alınsın mı?"
+            : "\(discardTarget.count) dosyadaki değişiklikler geri alınsın mı?"
+    }
+
+    private func askToDiscard(_ files: [FileChange]) {
+        discardTarget = files
+        isConfirmingDiscard = true
+    }
+
+    // MARK: Sağ bölme
+
+    @ViewBuilder
+    private var detail: some View {
+        if model.status.files.isEmpty {
+            Text("Gösterilecek değişiklik yok")
+                .foregroundStyle(Theme.textSecondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let file = selectedFile, file.status == .conflicted {
+            ConflictView(model: model, file: file)
+        } else {
+            DiffView(diff: model.fileDiff)
+        }
+    }
+
+    // MARK: Şeritler
+
+    /// Yarım kalmış birleştirmeyi ve kalan çakışma sayısını bildirir.
+    private var mergeNotice: some View {
+        let remaining = model.conflictedFiles.count
+        return notice(
+            remaining > 0
+                ? "Merge yarım kaldı: \(remaining) dosyada çakışma var. Dosyayı seçip hangi değişikliğin kalacağına karar ver."
+                : "Çakışmalar çözüldü. Merge'i tamamlamak için commit et.",
+            tint: Theme.statusModified
+        ) {
+            Button("Vazgeç") { Task { await model.abortMerge() } }
+                .buttonStyle(LaneButtonStyle(prominent: false, height: 28))
+                .disabled(model.isBusy)
+                .help("Merge'den vazgeç ve önceki haline dön")
+        }
     }
 
     /// Bu dalda daha önce bırakılmış değişiklikler varsa geri yükleme önerisi.
     private var stashNotice: some View {
+        notice("Bu branch'te beklettiğin değişiklikler var.", tint: lane.fill) {
+            Button("Geri getir") { Task { await model.restoreStash() } }
+                .buttonStyle(LaneButtonStyle(height: 28))
+                .disabled(model.isBusy)
+        }
+    }
+
+    private func notice(_ text: String, tint: Color, @ViewBuilder action: () -> some View) -> some View {
         HStack(spacing: 10) {
-            Text("Bu dalda bıraktığın değişiklikler saklanıyor.")
+            Text(text)
                 .font(.system(size: 12))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button("Geri yükle") { Task { await model.restoreStash() } }
-                .buttonStyle(LaneButtonStyle(height: 28))
-                .disabled(model.isBusy)
+            action()
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
         .padding(.vertical, 8)
-        .background(lane.soft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.horizontal, 8)
         .padding(.top, 8)
         .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    /// Henüz push edilmemiş son commit'i geri alma satırı.
+    private func undoRow(_ commit: Commit) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Son commit")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textSecondary)
+                Text(commit.subject)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button("Geri al") { Task { await model.undoLastCommit() } }
+                .buttonStyle(LaneButtonStyle(prominent: false, height: 28))
+                .disabled(model.isBusy)
+                .help("Son commit'i geri al. Değişikliklerin silinmez, listeye geri döner.")
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .padding(.vertical, 8)
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
     }
 
     // MARK: Dosya listesi
@@ -62,9 +152,9 @@ struct ChangesView: View {
         Group {
             if model.status.files.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Çalışma dizini temiz")
+                    Text("Değişiklik yok")
                         .font(.system(size: 16, weight: .bold))
-                    Text("Bir dosyayı değiştirdiğinde burada görünür.")
+                    Text("Dosyalarda değişiklik yaptığında burada listelenir.")
                         .foregroundStyle(Theme.textSecondary)
                 }
                 .padding(.horizontal, 20)
@@ -73,19 +163,38 @@ struct ChangesView: View {
                 .transition(.opacity.combined(with: .offset(y: 6)))
             } else {
                 VStack(spacing: 0) {
-                    Toggle(isOn: $model.allIncluded) {
-                        Text("Tümünü dahil et")
-                            .foregroundStyle(Theme.textSecondary)
+                    HStack {
+                        Toggle(isOn: $model.allIncluded) {
+                            Text("Tümünü seç")
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                        .toggleStyle(.checkbox)
+                        .disabled(model.isMerging)
+                        Spacer()
+                        Menu {
+                            Button("Tüm değişiklikleri geri al…", role: .destructive) { askToDiscard(model.status.files) }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Theme.textSecondary)
+                                .frame(width: 26, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .disabled(model.isMerging || model.isBusy)
+                        .accessibilityLabel("Diğer seçenekler")
                     }
-                    .toggleStyle(.checkbox)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
+                    .padding(.leading, 16)
+                    .padding(.trailing, 10)
                     .frame(height: 36)
 
                     ScrollView {
                         LazyVStack(spacing: 2) {
                             ForEach(model.status.files) { file in
-                                FileRow(model: model, file: file)
+                                FileRow(model: model, file: file) { askToDiscard([file]) }
                                     .transition(.opacity)
                             }
                         }
@@ -122,7 +231,7 @@ struct ChangesView: View {
         VStack(alignment: .leading, spacing: 8) {
             identity
 
-            TextField("Ne değişti?", text: $model.summary)
+            TextField("Commit mesajı", text: $model.summary)
                 .font(.system(size: 13, weight: .medium))
                 .fieldChrome()
                 .onSubmit { if model.canCommit { Task { await model.commit() } } }
@@ -141,7 +250,7 @@ struct ChangesView: View {
             .buttonStyle(LaneButtonStyle(height: 38))
             .disabled(!model.canCommit)
             .keyboardShortcut(.return, modifiers: .command)
-            .help("\(model.status.branch ?? "HEAD") dalına commit et (⌘↩)")
+            .help("\(model.status.branch ?? "HEAD") branch'ine commit et (⌘↩)")
             .animation(.snappy(duration: 0.2), value: model.includedFiles.count)
         }
         .padding(.horizontal, 16)
@@ -151,8 +260,10 @@ struct ChangesView: View {
 
     private var commitTitle: String {
         let count = model.includedFiles.count
+        if !model.conflictedFiles.isEmpty { return "Önce çakışmaları çöz" }
+        if model.isMerging { return "Merge'i tamamla" }
         if model.status.files.isEmpty { return "Commit edilecek değişiklik yok" }
-        return count == 0 ? "Commit edilecek dosya seçilmedi" : "\(count) dosyayı commit et"
+        return count == 0 ? "Commit için dosya seç" : "\(count) dosyayı commit et"
     }
 
     @ViewBuilder
@@ -161,13 +272,13 @@ struct ChangesView: View {
             HStack(spacing: 7) {
                 AccountMark(colorIndex: account.colorIndex, size: 9)
                 (Text("@\(account.login)").foregroundStyle(lane.text).fontWeight(.semibold)
-                    + Text(" adıyla commit edilecek").foregroundStyle(Theme.textSecondary))
+                    + Text(" hesabıyla commit edilecek").foregroundStyle(Theme.textSecondary))
                     .lineLimit(1)
             }
             .font(.system(size: 12))
             .help(account.email)
         } else {
-            Text("Hesap atanmamış; git'in mevcut kimliği kullanılacak.")
+            Text("Hesap bağlı değil; bilgisayarındaki varsayılan git hesabıyla commit edilecek.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.textSecondary)
         }
@@ -177,6 +288,7 @@ struct ChangesView: View {
 private struct FileRow: View {
     @Bindable var model: RepoViewModel
     let file: FileChange
+    let discard: () -> Void
 
     @State private var isHovered = false
 
@@ -198,7 +310,8 @@ private struct FileRow: View {
             ))
             .toggleStyle(.checkbox)
             .labelsHidden()
-            .accessibilityLabel("\(name) dosyasını commit'e dahil et")
+            .disabled(model.isMerging)
+            .accessibilityLabel("\(name) dosyasını commit'e ekle")
 
             Button {
                 model.selectedPath = file.path
@@ -236,5 +349,14 @@ private struct FileRow: View {
         .animation(.easeOut(duration: 0.12), value: isHovered)
         .animation(.easeOut(duration: 0.16), value: isIncluded)
         .help(file.originalPath.map { "\($0) → \(file.path)" } ?? file.path)
+        .contextMenu {
+            Button("Finder'da göster") {
+                NSWorkspace.shared.activateFileViewerSelecting([model.git.directory.appendingPathComponent(file.path)])
+            }
+            if !model.isMerging {
+                Divider()
+                Button("Değişiklikleri geri al…", role: .destructive, action: discard)
+            }
+        }
     }
 }

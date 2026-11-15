@@ -21,7 +21,7 @@ struct AccountsView: View {
                 .font(.system(size: 16, weight: .bold))
 
             if app.accounts.isEmpty {
-                ContentUnavailableView("Henüz hesap yok", systemImage: "person.crop.circle.badge.plus", description: Text("Sağdaki yollardan biriyle bir GitHub hesabı ekle."))
+                ContentUnavailableView("Henüz hesap yok", systemImage: "person.crop.circle.badge.plus", description: Text("Sağdaki seçeneklerden biriyle GitHub hesabını ekle."))
             } else {
                 ScrollView {
                     VStack(spacing: 12) {
@@ -33,7 +33,7 @@ struct AccountsView: View {
             }
 
             Spacer(minLength: 0)
-            Text("Her repo tek bir hesaba bağlanır. Push, pull ve commit kimliği o hesaptan gelir; global git ayarların değişmez.")
+            Text("Her repo tek bir hesaba bağlanır. Push, pull ve commit o hesapla yapılır; bilgisayarındaki genel git ayarlarına dokunulmaz.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -73,15 +73,15 @@ private struct AccountCard: View {
 
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
                 GridRow {
-                    Text("Etiket").foregroundStyle(.secondary)
-                    TextField("Etiket", text: $draft.label)
+                    Text("Görünen ad").foregroundStyle(.secondary)
+                    TextField("Görünen ad", text: $draft.label)
                 }
                 GridRow {
-                    Text("Commit adı").foregroundStyle(.secondary)
+                    Text("Yazar adı").foregroundStyle(.secondary)
                     TextField("Ad", text: $draft.name)
                 }
                 GridRow {
-                    Text("Commit e-postası").foregroundStyle(.secondary)
+                    Text("Yazar e-postası").foregroundStyle(.secondary)
                     TextField("E-posta", text: $draft.email)
                 }
                 GridRow {
@@ -127,7 +127,7 @@ private struct AccountCard: View {
         .confirmationDialog("@\(account.login) hesabı kaldırılsın mı?", isPresented: $isConfirmingRemoval) {
             Button("Kaldır", role: .destructive) { app.removeAccount(account) }
         } message: {
-            Text("Token Keychain'den silinir. Bu hesaba bağlı repolar listede kalır ama hesapsız olur.")
+            Text("Hesabın token'ı Keychain'den silinir. Bu hesaba bağlı repolar listede kalır ama hesaba bağlı olmaz.")
         }
     }
 
@@ -180,7 +180,7 @@ private struct AddAccountPanel: View {
     private var ghSection: some View {
         card {
             HStack {
-                Text("gh CLI'dan içe aktar").fontWeight(.semibold)
+                Text("gh CLI'daki hesapları ekle").fontWeight(.semibold)
                 Spacer()
                 if hasCheckedGH {
                     Text(ghLogins.isEmpty ? "Hesap bulunamadı" : "\(ghLogins.count) hesap bulundu")
@@ -189,25 +189,25 @@ private struct AddAccountPanel: View {
                 }
             }
             Text(ghLogins.isEmpty
-                ? "Bilgisayarında gh ile giriş yapılmış hesap varsa burada görünür."
+                ? "Terminalde gh ile giriş yaptığın hesaplar burada görünür."
                 : "Bulunan hesaplar: " + ghLogins.map { "@\($0)" }.joined(separator: ", "))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Button("İçe aktar") { importFromGH() }
+            Button("Hesapları ekle") { importFromGH() }
                 .buttonStyle(.borderedProminent)
                 .disabled(ghLogins.isEmpty || working != nil)
         }
     }
 
     private func importFromGH() {
-        run("gh hesapları aktarılıyor…") {
+        run("Hesaplar ekleniyor…") {
             var added: [String] = []
             for login in ghLogins {
                 guard let token = await GHCLI.token(for: login) else { continue }
                 let account = try await app.addAccount(token: token, source: .ghCLI)
                 added.append("@\(account.login)")
             }
-            guard !added.isEmpty else { throw GitHubError(message: "gh CLI'dan token okunamadı.") }
+            guard !added.isEmpty else { throw GitHubError(message: "gh CLI'daki hesapların bilgisi okunamadı.") }
             return "Eklendi: " + added.joined(separator: ", ")
         }
     }
@@ -216,8 +216,8 @@ private struct AddAccountPanel: View {
 
     private var browserSection: some View {
         card {
-            Text("Tarayıcı ile giriş").fontWeight(.semibold)
-            Text("Tarayıcıda GitHub açılır; uygulamadaki kodu girip onaylarsın. O an tarayıcıda hangi hesapla oturum açıksa o eklenir.")
+            Text("Tarayıcıdan giriş yap").fontWeight(.semibold)
+            Text("GitHub tarayıcıda açılır; burada görünen kodu girip onaylarsın. Tarayıcıda hangi hesap açıksa o eklenir.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -235,7 +235,7 @@ private struct AddAccountPanel: View {
                     ProgressView().controlSize(.small)
                     Button("Vazgeç") { cancelBrowserLogin() }
                 }
-                Text("Kodu tarayıcıda açılan sayfaya gir; onayladığında hesap kendiliğinden eklenir.")
+                Text("Bu kodu tarayıcıda açılan sayfaya gir. Onayladığında hesap otomatik eklenir.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -277,7 +277,7 @@ private struct AddAccountPanel: View {
     private var tokenSection: some View {
         card {
             Text("Personal Access Token").fontWeight(.semibold)
-            Text("GitHub ayarlarından oluşturduğun token'ı yapıştır. Gerekli izinler: repo, read:user, user:email.")
+            Text("GitHub ayarlarından oluşturduğun token'ı buraya yapıştır. Gerekli izinler: repo, read:user, user:email.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -285,7 +285,7 @@ private struct AddAccountPanel: View {
                 SecureField("ghp_…", text: $token)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(addToken)
-                Button("Doğrula ve ekle", action: addToken)
+                Button("Hesabı ekle", action: addToken)
                     .disabled(token.trimmingCharacters(in: .whitespaces).isEmpty || working != nil)
             }
         }

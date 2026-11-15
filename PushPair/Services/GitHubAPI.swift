@@ -45,14 +45,14 @@ struct GitHubAPI: Sendable {
 
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw GitHubError(message: "GitHub'dan geçersiz yanıt alındı.")
+            throw GitHubError(message: "GitHub'dan beklenmeyen bir yanıt geldi.")
         }
         guard (200..<300).contains(http.statusCode) else {
             if let api = try? Self.decoder.decode(APIMessage.self, from: data) {
                 let details = api.errors?.compactMap(\.message).joined(separator: " ") ?? ""
                 throw GitHubError(message: details.isEmpty ? api.message : "\(api.message) \(details)")
             }
-            throw GitHubError(message: "GitHub isteği başarısız oldu (HTTP \(http.statusCode)).")
+            throw GitHubError(message: "GitHub isteği yapılamadı (HTTP \(http.statusCode)).")
         }
         return try Self.decoder.decode(T.self, from: data)
     }

@@ -64,6 +64,13 @@ final class RepoViewModel {
     var errorMessage: String?
     /// Repo klasörü diskte bulunamıyor (silinmiş, taşınmış ya da disk bağlı değil).
     var isMissing = false
+    /// Yarım kalmış bir birleştirme var (çakışmalar çözülüp commit edilene kadar sürer).
+    var isMerging = false
+    /// Henüz push edilmemiş son commit; geri alınabilir.
+    var undoableCommit: Commit?
+    /// Birleştirilmediği için silinemeyen dal; kullanıcıya "yine de sil" sorulur.
+    var forceDeleteCandidate: String?
+    @ObservationIgnored private var lastFetch = Date.distantPast
 
     init(repositoryID: UUID, directory: URL, app: AppModel) {
         self.repositoryID = repositoryID
@@ -82,7 +89,7 @@ final class RepoViewModel {
     private func credential() throws -> GitCredential? {
         guard let account else { return nil }
         guard let credential = app.credential(for: account.id) else {
-            throw GitError(message: "@\(account.login) hesabının token'ı Keychain'den okunamadı. Ayarlar > Hesaplar'dan hesabı yeniden ekle.")
+            throw GitError(message: "@\(account.login) hesabının token'ı Keychain'den okunamadı. Hesaplar ekranından hesabı yeniden ekle.")
         }
         return credential
     }
@@ -91,8 +98,13 @@ final class RepoViewModel {
         status.files.filter { !excludedPaths.contains($0.path) }
     }
 
+    var conflictedFiles: [FileChange] {
+        status.files.filter { $0.status == .conflicted }
+    }
+
     var canCommit: Bool {
-        !isBusy && !includedFiles.isEmpty && !summary.trimmingCharacters(in: .whitespaces).isEmpty
+        !isBusy && !includedFiles.isEmpty && conflictedFiles.isEmpty
+            && !summary.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     var selectedCommit: Commit? {
@@ -136,11 +148,41 @@ final class RepoViewModel {
             excludedPaths.formIntersection(paths)
             if let selectedPath, !paths.contains(selectedPath) { self.selectedPath = nil }
             if selectedPath == nil { selectedPath = newStatus.files.first?.path }
+            isMerging = await git.isMerging()
+            // Birleştirme commit'i tüm dosyaları içerir; dışarıda bırakılan dosya olamaz.
+            if isMerging {
+                excludedPaths = []
+                if summary.isEmpty { summary = "Merge" }
+            }
+            await loadUndoableCommit()
             await loadDiff()
             if tab == .history { await loadHistory() }
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Son commit henüz push edilmediyse ve bir öncesi varsa geri alınabilir.
+    private func loadUndoableCommit() async {
+        guard !isMerging, status.upstream == nil || status.ahead > 0,
+              let latest = try? await git.log(limit: 1).first,
+              await git.hasParentCommit(),
+              await git.unpushedCommits().contains(latest.sha)
+        else {
+            undoableCommit = nil
+            return
+        }
+        undoableCommit = latest
+    }
+
+    /// Arka planda sessizce fetch eder; hata göstermez, başka bir işlem sürüyorsa bekler.
+    func backgroundFetch(minimumInterval: TimeInterval) async {
+        guard !isBusy, !isMissing, remote != nil,
+              Date().timeIntervalSince(lastFetch) >= minimumInterval else { return }
+        lastFetch = Date()
+        guard let credential = try? credential() else { return }
+        try? await git.fetch(credential: credential)
+        await refreshStatusQuietly()
     }
 
     /// Kenar çubuğundaki sayılar için yalnızca durumu yeniler; hata göstermez.
@@ -231,7 +273,7 @@ final class RepoViewModel {
         let files = includedFiles
         let message = summary.trimmingCharacters(in: .whitespaces)
         guard !files.isEmpty, !message.isEmpty else { return }
-        await perform("Commit atılıyor…") {
+        await perform("Commit ediliyor…") {
             try await git.commit(files: files, summary: message, body: details)
             summary = ""
             details = ""
@@ -239,7 +281,76 @@ final class RepoViewModel {
     }
 
     func fetch() async {
+        lastFetch = Date()
         await perform("Fetch…") { try await git.fetch(credential: try credential()) }
+    }
+
+    // MARK: Geri alma
+
+    func undoLastCommit() async {
+        guard let commit = undoableCommit else { return }
+        await perform("Commit geri alınıyor…") {
+            try await git.undoLastCommit()
+            if summary.isEmpty {
+                summary = commit.subject
+                details = commit.body
+            }
+        }
+    }
+
+    func discard(_ files: [FileChange]) async {
+        guard !files.isEmpty else { return }
+        await perform("Değişiklikler geri alınıyor…") { try await git.discard(files) }
+    }
+
+    // MARK: Birleştirme ve çakışmalar
+
+    func merge(_ branch: String) async {
+        await perform("Merge ediliyor…") { try await git.merge(branch) }
+    }
+
+    func abortMerge() async {
+        await perform("Merge'den vazgeçiliyor…") { try await git.abortMerge() }
+    }
+
+    func resolveConflict(_ file: FileChange, takingOurs: Bool) async {
+        await perform("Çakışma çözülüyor…") { try await git.resolveConflict(file.path, takingOurs: takingOurs) }
+    }
+
+    func resolveConflict(_ file: FileChange, content: String) async {
+        await perform("Çakışma çözülüyor…") { try await git.resolveConflict(file.path, content: content) }
+    }
+
+    /// Çakışan dosyanın çalışma dizinindeki metni; okunamıyorsa (ikili dosya, silinmiş) nil.
+    func conflictText(for file: FileChange) -> String? {
+        try? String(contentsOf: git.directory.appendingPathComponent(file.path), encoding: .utf8)
+    }
+
+    // MARK: Dal yönetimi
+
+    func renameCurrentBranch(to newName: String) async {
+        let trimmed = newName.trimmingCharacters(in: .whitespaces)
+        guard let current = status.branch, !trimmed.isEmpty, trimmed != current else { return }
+        await perform("Branch yeniden adlandırılıyor…") { try await git.renameBranch(current, to: trimmed) }
+        await loadBranches()
+        await loadStash()
+    }
+
+    func deleteBranch(_ name: String, force: Bool = false) async {
+        guard !isBusy else { return }
+        activity = "Branch siliniyor…"
+        do {
+            try await git.deleteBranch(name, force: force)
+        } catch {
+            let message = error.localizedDescription
+            if !force, message.lowercased().contains("is not fully merged") {
+                forceDeleteCandidate = name
+            } else {
+                errorMessage = message
+            }
+        }
+        activity = nil
+        await loadBranches()
     }
 
     func pull() async {
@@ -250,7 +361,7 @@ final class RepoViewModel {
 
     func push() async {
         guard let branch = status.branch else {
-            errorMessage = "Dal seçili değil (detached HEAD). Push için bir dala geç."
+            errorMessage = "Şu an bir branch üzerinde değilsin. Push etmek için önce bir branch'e geç."
             return
         }
         isPushing = true
@@ -279,7 +390,7 @@ final class RepoViewModel {
 
     func switchBranch(_ name: String, changes: ChangeHandling) async {
         let current = status.branch ?? "HEAD"
-        await perform("Dal değiştiriliyor…") {
+        await perform("Branch değiştiriliyor…") {
             switch changes {
             case .leave:
                 if !status.files.isEmpty {
@@ -315,21 +426,21 @@ final class RepoViewModel {
         do {
             try await git.popStash(reference)
         } catch {
-            throw GitError(message: "Değişikliklerin \(name) dalına taşındı ama bazı dosyalar bu daldaki halleriyle çakışıyor. Çakışan dosyalar listede \"Çakışma\" olarak işaretli; açıp düzelttikten sonra commit et. Değişikliklerinin el değmemiş bir kopyası stash'te duruyor.")
+            throw GitError(message: "Değişikliklerin \(name) branch'ine taşındı ama bazı dosyalarda çakışma çıktı. Listede \"Çakışma\" yazan dosyaları seçip hangi değişikliğin kalacağına karar ver. Değişikliklerinin bir kopyası ayrıca saklanıyor.")
         }
     }
 
     /// Bu dalda daha önce bırakılan değişiklikleri geri açar.
     func restoreStash() async {
         guard let reference = stashedReference else { return }
-        await perform("Değişiklikler geri yükleniyor…") { try await git.popStash(reference) }
+        await perform("Değişiklikler geri getiriliyor…") { try await git.popStash(reference) }
         await loadStash()
     }
 
     func createBranch(_ name: String) async {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
-        await perform("Dal oluşturuluyor…") { try await git.createBranch(trimmed) }
+        await perform("Branch oluşturuluyor…") { try await git.createBranch(trimmed) }
         await loadBranches()
         resetPullRequestForm()
     }
@@ -352,11 +463,11 @@ final class RepoViewModel {
         pullRequestNotice = nil
         if remote == nil { remote = await git.remote() }
         guard let remote else {
-            pullRequestNotice = "Bu reponun origin adında bir uzak deposu yok."
+            pullRequestNotice = "Bu repo GitHub'a bağlı değil (origin tanımlı değil)."
             return
         }
         guard remote.isGitHub else {
-            pullRequestNotice = "Pull request yalnızca github.com repolarında desteklenir."
+            pullRequestNotice = "Pull request yalnızca GitHub'daki repolarda açılabilir."
             return
         }
         guard let token = app.token(for: repository?.accountID) else {
