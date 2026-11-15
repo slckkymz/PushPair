@@ -6,6 +6,7 @@ struct ContentView: View {
     @AppStorage("sidebarWidth") private var sidebarWidth = 236.0
     /// Sürükleme başladığındaki genişlik.
     @State private var dragStartWidth: Double?
+    @State private var showsSplash = true
 
     private static let widthRange = 200.0...380.0
 
@@ -53,8 +54,15 @@ struct ContentView: View {
                     .transition(.opacity)
             }
         }
+        .overlay {
+            if showsSplash {
+                SplashView { showsSplash = false }
+                    .transition(.opacity.combined(with: .scale(scale: 1.04)))
+            }
+        }
         .ignoresSafeArea(.container, edges: .top)
         .animation(.snappy(duration: 0.28), value: isSidebarHidden)
+        .animation(.easeOut(duration: 0.55), value: showsSplash)
         .animation(.easeOut(duration: 0.22), value: app.selectedRepoID)
         .sheet(isPresented: $app.isAddingRepository) {
             AddRepoSheet()
