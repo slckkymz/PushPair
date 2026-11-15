@@ -274,3 +274,24 @@ struct ConflictParserTests {
         #expect(ConflictParser.parse("<<<<<<< HEAD\nbenim\n=======\ngelen") == nil)
     }
 }
+
+@MainActor
+struct AccountMatchingTests {
+    private let personal = UUID()
+    private let company = UUID()
+
+    @Test func picksTheOnlyAccountWithAccess() {
+        #expect(AppModel.pickAccount(from: [.init(accountID: company, canPush: false)]) == company)
+    }
+
+    @Test func prefersTheOnlyAccountThatCanPush() {
+        let access: [AppModel.AccountAccess] = [.init(accountID: personal, canPush: false), .init(accountID: company, canPush: true)]
+        #expect(AppModel.pickAccount(from: access) == company)
+    }
+
+    @Test func leavesAmbiguousCasesToTheUser() {
+        let both: [AppModel.AccountAccess] = [.init(accountID: personal, canPush: true), .init(accountID: company, canPush: true)]
+        #expect(AppModel.pickAccount(from: both) == nil)
+        #expect(AppModel.pickAccount(from: []) == nil)
+    }
+}

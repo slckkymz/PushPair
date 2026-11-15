@@ -20,9 +20,15 @@ struct GHRepo: Decodable, Identifiable, Hashable, Sendable {
     let isPrivate: Bool
     let cloneURL: String
     let defaultBranch: String?
+    /// İsteği yapan hesabın bu repodaki yetkileri.
+    let permissions: Permissions?
+
+    struct Permissions: Decodable, Hashable, Sendable {
+        let push: Bool
+    }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, description
+        case id, name, description, permissions
         case fullName = "full_name"
         case isPrivate = "private"
         case cloneURL = "clone_url"

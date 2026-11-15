@@ -143,7 +143,7 @@ final class AppModel {
 
         var resolved = accountID
         if resolved == nil, let remote = await GitService(directory: url).remote() {
-            resolved = accounts.first { $0.login.caseInsensitiveCompare(remote.owner) == .orderedSame }?.id
+            resolved = await matchAccount(for: remote)
         }
 
         let repository = LocalRepository(id: UUID(), path: path, accountID: resolved)
@@ -152,6 +152,37 @@ final class AppModel {
         selectedRepoID = repository.id
         await writeIdentity(for: repository)
         return repository
+    }
+
+    /// Reponun hangi hesaba ait olduğunu bulur. Sahibi hesaplardan biriyse doğrudan o seçilir;
+    /// sahibi bir kuruluşsa (ör. şirket organizasyonu) repoya hangi hesabın erişebildiğine bakılır.
+    private func matchAccount(for remote: RemoteInfo) async -> UUID? {
+        if let owner = accounts.first(where: { $0.login.caseInsensitiveCompare(remote.owner) == .orderedSame }) {
+            return owner.id
+        }
+        guard remote.isGitHub else { return nil }
+
+        var access: [AccountAccess] = []
+        for account in accounts {
+            guard let token = token(for: account.id),
+                  let repo = try? await GitHubAPI(token: token).repository(owner: remote.owner, name: remote.name)
+            else { continue }
+            access.append(AccountAccess(accountID: account.id, canPush: repo.permissions?.push ?? false))
+        }
+        return Self.pickAccount(from: access)
+    }
+
+    struct AccountAccess: Equatable {
+        let accountID: UUID
+        let canPush: Bool
+    }
+
+    /// Repoya erişebilen hesaplardan birini seçer: tek hesap erişebiliyorsa o,
+    /// birden fazlası erişebiliyorsa yazma yetkisi olan tek hesap. Belirsizse seçim kullanıcıya kalır.
+    static func pickAccount(from access: [AccountAccess]) -> UUID? {
+        if access.count == 1 { return access[0].accountID }
+        let writers = access.filter(\.canPush)
+        return writers.count == 1 ? writers[0].accountID : nil
     }
 
     func setAccount(_ accountID: UUID?, for repositoryID: UUID) async {
