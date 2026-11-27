@@ -216,6 +216,30 @@ struct GitServiceTests {
         #expect(try await git.branches() == [main])
     }
 
+    @Test func listsRemoteBranchesAfterCloneAndTracksThemOnSwitch() async throws {
+        let (origin, originDirectory) = try await makeRepository()
+        defer { try? FileManager.default.removeItem(at: originDirectory) }
+
+        try write("bir\n", to: "a.txt", in: originDirectory)
+        try await origin.commit(files: try await origin.status().files, summary: "ilk", body: "")
+        let main = try #require(try await origin.status().branch)
+        try await origin.createBranch("ozellik")
+        try await origin.switchBranch(main)
+
+        let cloneDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("pushpair-klon-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cloneDirectory) }
+        try await GitService.clone(originDirectory.path, to: cloneDirectory, credential: nil)
+        let clone = GitService(directory: cloneDirectory)
+
+        #expect(try await clone.branches() == [main])
+        #expect(await clone.remoteBranches().sorted() == [main, "ozellik"].sorted())
+
+        try await clone.switchBranch("ozellik")
+        let status = try await clone.status()
+        #expect(status.branch == "ozellik")
+        #expect(status.upstream == "origin/ozellik")
+    }
+
     @Test func findsRepositoryRoot() async throws {
         let (_, directory) = try await makeRepository()
         defer { try? FileManager.default.removeItem(at: directory) }

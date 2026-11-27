@@ -182,6 +182,14 @@ struct RepoDetailView: View {
                 }
                 .disabled(branch == model.status.branch)
             }
+            if !model.remoteOnlyBranches.isEmpty {
+                // Az sayıdaysa doğrudan listede, çoksa alt menüde gösterilir.
+                if model.remoteOnlyBranches.count <= 15 {
+                    Section("GitHub'daki diğer branch'ler") { remoteBranchButtons }
+                } else {
+                    Menu("GitHub'daki diğer branch'ler (\(model.remoteOnlyBranches.count))") { remoteBranchButtons }
+                }
+            }
             Divider()
             Button("Yeni branch…") { isCreatingBranch = true }
             if let current = model.status.branch {
@@ -225,6 +233,13 @@ struct RepoDetailView: View {
         .fixedSize()
         .disabled(model.isBusy)
         .help("Branch değiştir")
+    }
+
+    /// Seçilince branch bu bilgisayarda açılır ve GitHub'daki karşılığını izler.
+    private var remoteBranchButtons: some View {
+        ForEach(model.remoteOnlyBranches, id: \.self) { branch in
+            Button(branch) { Task { await model.requestBranchSwitch(branch) } }
+        }
     }
 
     /// Hangi hesapla çalışıldığını söyleyen, tıklanınca hesabı değiştiren hap.

@@ -42,6 +42,8 @@ final class RepoViewModel {
 
     // Dallar ve uzak depo
     var branches: [String] = []
+    /// GitHub'da olup bu bilgisayarda henüz açılmamış branch'ler.
+    var remoteOnlyBranches: [String] = []
     /// Commit edilmemiş değişiklik varken geçilmek istenen dal; kullanıcıya ne yapılacağı sorulur.
     var pendingBranchSwitch: String?
     /// Bu dalda daha önce bırakılmış (saklanmış) değişiklikler varsa stash adı.
@@ -183,6 +185,7 @@ final class RepoViewModel {
         guard let credential = try? credential() else { return }
         try? await git.fetch(credential: credential)
         await refreshStatusQuietly()
+        await loadBranches()
     }
 
     /// Kenar çubuğundaki sayılar için yalnızca durumu yeniler; hata göstermez.
@@ -213,6 +216,8 @@ final class RepoViewModel {
 
     func loadBranches() async {
         branches = (try? await git.branches()) ?? []
+        let local = Set(branches)
+        remoteOnlyBranches = await git.remoteBranches().filter { !local.contains($0) }
     }
 
     func loadHistory() async {
@@ -283,6 +288,7 @@ final class RepoViewModel {
     func fetch() async {
         lastFetch = Date()
         await perform("Fetch…") { try await git.fetch(credential: try credential()) }
+        await loadBranches()
     }
 
     // MARK: Geri alma

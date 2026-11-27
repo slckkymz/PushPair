@@ -204,6 +204,17 @@ struct GitService: Sendable {
         return result.output.split(separator: "\n").map(String.init)
     }
 
+    /// origin'de bulunan branch adları ("origin/" öneki olmadan).
+    func remoteBranches() async -> [String] {
+        guard let result = try? await run(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin"], check: false),
+              result.succeeded else { return [] }
+        return result.output.split(separator: "\n").compactMap { line in
+            guard line.hasPrefix("origin/") else { return nil }
+            let name = String(line.dropFirst("origin/".count))
+            return name == "HEAD" ? nil : name
+        }
+    }
+
     func switchBranch(_ name: String) async throws {
         try await run(["switch", name])
     }
